@@ -1,0 +1,64 @@
+Aura (AURA MAX — Android)
+Copyright 2026 Aura contributors
+
+This project is an independent Android-only derivative work combining:
+1. Original Aura architecture, UI, security policies, memory engine, voice state
+   machine, background task engine, default assistant integration, floating orb
+   overlay, notification intelligence, Quick Settings tile, and update manager.
+2. Adapted components from OpenUltron (https://github.com/codeWithNitish01/OpenUltron)
+   under the Apache License, Version 2.0. The original LICENSE and copyright
+   notices are retained unchanged.
+
+---
+
+Ultron (Open Ultron)
+Copyright 2026 Nitish (https://github.com/codeWithNitish01)
+
+This software is a derivative work based on OpenJarvis
+(https://github.com/open-jarvis/OpenJarvis), used under the Apache License,
+Version 2.0. The Apache License and the original copyright notices are retained
+in the LICENSE file, as required.
+
+OpenJarvis
+Copyright The OpenJarvis Authors and contributors.
+Developed at Hazy Research and the Scaling Intelligence Lab, Stanford University.
+Authors: Jon Saad-Falcon, Avanika Narayan, Robby Manihani, Tanvir Bhathal,
+Herumb Shandilya, Hakki Orhun Akengin, Gabriel Bo, Andrew Park, Matthew Hart,
+Caia Costello, Chuan Li, Christopher Re and Azalia Mirhoseini.
+Paper: "OpenJarvis: Personal AI, On Personal Devices", arXiv:2605.17172.
+
+Aura is an independent project and is not affiliated with or endorsed by the
+OpenJarvis authors, Stanford University, or the OpenUltron authors.
+
+---
+
+Screen Automation (PilotService, PilotRules, Show Numbers concepts)
+Builds on ideas and code from OpenPhoneUse
+(https://github.com/joungminsung/OpenPhoneUse) by joungminsung,
+used under the MIT License:
+
+Copyright (c) 2026 joungminsung
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+---
+
+Instant Android Commands (CommandRunner)
+Adapted from Vikas Kashyap's (https://github.com/vikas-kashyap97) phone app
+contribution (OpenUltron PR #83), originally distributed under Apache-2.0.

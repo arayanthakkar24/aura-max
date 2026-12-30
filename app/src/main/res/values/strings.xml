@@ -1,0 +1,12 @@
+<resources>
+    <string name="app_name">Aura</string>
+    <string name="assistant_service_label">Aura Assistant</string>
+    <string name="pilot_service_label">Aura Screen Assist</string>
+    <string name="pilot_service_description">Lets Aura read the current screen, show numbered controls, and perform taps or typing only when you ask. Sensitive actions require your confirmation. Aura never types passwords and stays out of banking, payment, and permission apps.</string>
+    <string name="notification_service_label">Aura Notifications</string>
+    <string name="tile_label">Aura</string>
+    <string name="channel_orb">Aura Floating Orb</string>
+    <string name="channel_wake">Aura Wake Word</string>
+    <string name="channel_tasks">Aura Background Tasks</string>
+    <string name="channel_updates">Aura Updates</string>
+</resources>

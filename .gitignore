@@ -1,0 +1,47 @@
+# Gradle & Android
+.gradle/
+build/
+**/build/
+local.properties
+*.iml
+.idea/
+captures/
+.externalNativeBuild/
+.cxx/
+*.apk
+*.aab
+*.ap_
+*.dex
+
+# Signing keys & secrets — NEVER commit
+*.jks
+*.keystore
+*.p12
+*.pfx
+*.pem
+*.key
+keystore.properties
+signing.properties
+google-services.json
+.env
+.env.*
+!.env.example
+secrets.*
+credentials.*
+
+# Logs & local data
+*.log
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+*.wav
+*.pcm
+*.mp3
+*.m4a
+
+# OS
+.DS_Store
+Thumbs.db
+desktop.ini

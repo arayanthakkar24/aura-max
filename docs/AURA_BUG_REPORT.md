@@ -1,0 +1,16 @@
+# Aura Bug & Risk Audit Report
+
+Bugs and security/design issues identified during static inspection of `OpenUltron\android` and how `aura-max` addresses them:
+
+| ID | Severity | Source | Issue | Fix in `aura-max` |
+|---|---|---|---|---|
+| **BUG-01** | High | `OpenUltron/android/.../PilotRules.kt`, `PilotService.kt`, `VoicePlugin.kt` | Residual `Ultron` branding in Accessibility prompts, notification/bar text, speech biasing strings, and debug logs | Replaced everywhere with `Aura` (`AuraIdentity.kt`, `strings.xml`, `PilotRules.kt`, `VoiceController.kt`) |
+| **BUG-02** | High | `OpenUltron/android/.../build.gradle.kts`, `BrainPlugin.kt` | Legacy `com.ultron.phone` application ID and Keystore alias `com.ultron.phone.vault` | Migrated to `com.aura.assistant` and `com.aura.assistant.vault` (documented breaking upgrade from `com.ultron.phone`) |
+| **BUG-03** | Medium | `OpenUltron/android/.../BrainPlugin.kt` | `CLOUDS` host allowlist only allowed NVIDIA, Anthropic, and Z.AI — omitted OpenAI, OpenRouter, Gemini, and Ollama | Dedicated providers (`OpenAiCompatibleProvider`, `GeminiProvider`, `ClaudeProvider`) with strict HTTPS validation (cleartext allowed only for loopback/LAN Ollama when explicitly configured by the user) |
+| **BUG-04** | Medium | `OpenUltron/android/.../PilotService.kt` | Risky overlay bar used red `#FF3A3A` styling and lacked Show Numbers badges over actionable nodes | Updated to Aura electric-blue glass styling + added `ShowNumbersOverlay` with crisp numbered badges |
+| **BUG-05** | Medium | `OpenUltron/android/.../UpdatePlugin.kt` | Updater was hardcoded disabled (`UpdateRules.allowed` returned `false`) and lacked APK signing certificate verification | Built `UpdateManager` with HTTPS GitHub API check, SHA-256 verification, package name + `versionCode` check, and signing-cert comparison before launching installer |
+| **BUG-06** | Medium | `OpenUltron/android/.../AndroidManifest.xml` | Missing `VoiceInteractionService` (`ROLE_ASSISTANT`), `NotificationListenerService`, `TileService`, `SYSTEM_ALERT_WINDOW`, foreground service declarations, and Android 13+ `POST_NOTIFICATIONS` | Added all required services, permissions, metadata XMLs, and runtime permission helpers with `android:exported` locked down |
+| **BUG-07** | Medium | `OpenUltron/android/src-tauri/gen/android/gradle.properties` | `usesCleartextTraffic="true"` in debug builds without scoped network security config | Kept `usesCleartextTraffic="false"` by default; local Ollama uses explicit user-configured host validation |
+| **BUG-08** | Low | `OpenUltron/android/.../BrainPlugin.kt` | `vaultset`/`vaultget` fell back silently on decryption failure without signaling state | `SecureKeyVault` catches Keystore invalidation cleanly, clears unreadable ciphertext safely, and reports error status without leaking key material |
+| **RISK-01** | High (Legal) | `A:\Projects\Aura\deepx-jarvis-main` | Repository contains no `LICENSE` or `NOTICE` file | Excluded all verbatim source code and assets from `aura-max` |
+| **RISK-02** | Medium (Platform) | Android 14–16 OEM background restrictions | Continuous mic wake-word cannot be guaranteed across all OEM battery killers or when screen is locked without hardware DSP | Documented honestly in UI & README; wake-word service is strictly opt-in with foreground mic notification |
