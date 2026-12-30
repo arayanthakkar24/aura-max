@@ -1,0 +1,8 @@
+<resources>
+    <string name="app_name">Aura</string>
+    <string name="main_activity_title">Aura</string>
+    <string name="assistant_name">Aura Assistant</string>
+    <string name="pilot_name">Aura Pilot</string>
+    <string name="notif_name">Aura Notifications</string>
+    <string name="pilot_about">Lets Aura read the screen, show numbered controls, tap and type for you only while doing something you asked for in Aura. It asks before sending, buying or deleting, never types passwords, and stays out of banking apps. Stop it with the STOP button or Volume Down twice.</string>
+</resources>

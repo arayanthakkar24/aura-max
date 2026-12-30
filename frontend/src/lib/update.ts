@@ -1,0 +1,72 @@
+/**
+ * New versions of the phone app, straight from this project's releases on GitHub.
+ * UpdatePlugin.kt downloads the file, checks it, and opens Android's installer.
+ */
+import { invoke } from '@tauri-apps/api/core';
+
+type Asset = { name: string; size: number; digest?: string | null; browser_download_url: string };
+export type Release = { tag_name: string; body?: string | null; draft?: boolean; assets: Asset[] };
+export type Update = { version: string; url: string; sha256: string; mb: number; news: string[] };
+type Phone = { version: string; abis: string[]; ready: string };
+
+const CHIP: Record<string, string> = { 'arm64-v8a': 'arm64', x86_64: 'x86_64' };
+
+const numbers = (v: string) => v.split(/[.-]/, 3).map((n) => parseInt(n, 10) || 0);
+export const isNewer = (a: string, b: string): boolean => {
+  const [x, y] = [numbers(a), numbers(b)];
+  const i = [0, 1, 2].find((n) => x[n] !== y[n]);
+  return i !== undefined && x[i] > y[i];
+};
+
+/** Up to four short lines from the release's "New" and "Fixed" lists, as plain text. */
+export function whatsNew(body: string): string[] {
+  const out: string[] = [];
+  let on = false;
+  for (const line of body.split(/\r?\n/)) {
+    if (/^#+\s/.test(line)) on = /^#+\s*(new|fixed|what.s new)\b/i.test(line);
+    const item = on && /^[-*]\s+(.+)/.exec(line)?.[1];
+    if (!item) continue;
+    const text = (/^\*\*(.+?)\*\*/.exec(item)?.[1] ?? item.split(/(?<=[.:])\s/)[0]).replace(/\[([^\]]+)\]\([^)]*\)/g, '$1').replace(/[*`]/g, '').replace(/[.:]$/, '');
+    out.push(text.length > 90 ? `${text.slice(0, 88).trimEnd()}…` : text);
+  }
+  return out.slice(0, 4);
+}
+
+/** The newest Android version that is newer than yours and made for your phone's chip. */
+export function pick(releases: Release[], phone: Pick<Phone, 'version' | 'abis'>): Update | null {
+  let best: Update | null = null;
+  for (const r of releases) {
+    const version = /^android-v(\d+\.\d+\.\d+)/.exec(r.tag_name)?.[1];
+    if (!version || r.draft || !isNewer(version, best?.version ?? phone.version)) continue;
+    const file = phone.abis.map((abi) => r.assets.find((a) => CHIP[abi] && a.name.endsWith(`-${CHIP[abi]}.apk`))).find(Boolean);
+    const sha256 = file?.digest?.replace(/^sha256:/, '');
+    if (file && sha256) best = { version, url: file.browser_download_url, sha256, mb: Math.round(file.size / 1e6), news: whatsNew(r.body ?? '') };
+  }
+  return best;
+}
+
+export const phoneApp = (): Promise<Phone> => invoke<Phone>('plugin:ultronupdate|state');
+
+/** Auto-updater disabled: never contacts GitHub or any update server. */
+export async function findUpdate(_phone: Phone): Promise<Update | null> {
+  return null;
+}
+
+/** What the last look found, until you have it. */
+export function lastFound(_phone: Pick<Phone, 'version'>): Update | null {
+  return null;
+}
+
+/** Auto-updater disabled: never due. */
+export const checkIsDue = (_now = Date.now()): boolean => false;
+
+/** "Later" keeps the pop-up away for a day. A newer version asks again at once. */
+export const later = (version: string, now = Date.now()) => localStorage.setItem('ultron.update.later', JSON.stringify([version, now]));
+export function mayAsk(_version: string, _now = Date.now()): boolean {
+  return false;
+}
+
+export function download(_u: Update, _onPercent: (n: number) => void): Promise<void> {
+  return Promise.reject(new Error('Updates are disabled in this build.'));
+}
+export const install = (): Promise<void> => Promise.reject(new Error('Updates are disabled in this build.'));

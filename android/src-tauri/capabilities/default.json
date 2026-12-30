@@ -1,0 +1,15 @@
+{
+  "$schema": "../gen/schemas/mobile-schema.json",
+  "identifier": "default",
+  "description": "The Aura HUD: core APIs and Android plugins",
+  "windows": ["main"],
+  "permissions": [
+    "core:default",
+    "ultronvoice:default",
+    "ultronbrain:default",
+    "ultronpilot:default",
+    "ultroncommand:default",
+    "ultronupdate:default",
+    "auraextras:default"
+  ]
+}

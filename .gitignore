@@ -1,13 +1,18 @@
-# Gradle & Android
-.gradle/
-build/
-**/build/
-local.properties
-*.iml
-.idea/
-captures/
-.externalNativeBuild/
-.cxx/
+# Node / Vite
+node_modules/
+frontend/node_modules/
+frontend/dist/
+*.tsbuildinfo
+
+# Tauri / Rust / Android build outputs
+target/
+android/src-tauri/target/
+android/src-tauri/gen/android/.gradle/
+android/src-tauri/gen/android/build/
+android/src-tauri/gen/android/app/build/
+android/src-tauri/gen/android/buildSrc/build/
+android/src-tauri/gen/android/local.properties
+android/src-tauri/gen/android/app/src/main/jniLibs/
 *.apk
 *.aab
 *.ap_
@@ -36,12 +41,10 @@ credentials.*
 *.db-shm
 *.sqlite
 *.sqlite3
-*.wav
-*.pcm
-*.mp3
-*.m4a
 
-# OS
+# OS / IDE
 .DS_Store
 Thumbs.db
 desktop.ini
+.idea/
+*.iml
