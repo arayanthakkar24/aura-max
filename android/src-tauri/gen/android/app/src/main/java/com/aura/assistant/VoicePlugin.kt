@@ -41,9 +41,15 @@ class ListenArgs {
 @InvokeArg
 class SpeakArgs {
     var text: String = ""
-    var lang: String = "en-US"
+    var lang: String = "en-IN"
     var male: Boolean = true
     var rate: Float = 1f
+    var voiceName: String = ""
+}
+
+@InvokeArg
+class ListVoicesArgs {
+    var lang: String = "en-IN"
 }
 
 @InvokeArg
@@ -193,8 +199,8 @@ class VoicePlugin(private val activity: Activity) : Plugin(activity) {
         })
     }
 
-    /** The voice you chose in Settings. Keeps natural pitch unless the engine only has the opposite gender. */
-    private fun choose(t: TextToSpeech, want: Locale, male: Boolean) {
+    /** Choose exact voiceName if requested, otherwise best voice for language & sex. */
+    private fun choose(t: TextToSpeech, want: Locale, male: Boolean, requestedName: String = "") {
         val candidates = if (want.language == "en") {
             listOf(want, Locale("en", "IN"), Locale.UK, Locale.US)
         } else {
@@ -202,8 +208,10 @@ class VoicePlugin(private val activity: Activity) : Plugin(activity) {
         }
         val locale = candidates.firstOrNull { t.isLanguageAvailable(it) >= TextToSpeech.LANG_AVAILABLE } ?: Locale.US
         t.language = locale
+        val all = runCatching { t.voices.orEmpty().filterNotNull() }.getOrDefault(emptyList())
+        val explicit = requestedName.takeIf { it.isNotBlank() }?.let { n -> all.firstOrNull { it.name == n } }
         val key = "$locale $male"
-        val voice = chosen[key] ?: find(t, locale, male)?.also { if (!it.isNetworkConnectionRequired) chosen[key] = it }
+        val voice = explicit ?: chosen[key] ?: find(t, locale, male)?.also { if (!it.isNetworkConnectionRequired) chosen[key] = it }
         using = voice?.takeIf { t.setVoice(it) == TextToSpeech.SUCCESS }
         val actualVoiceName = using?.name ?: runCatching { t.voice?.name }.getOrNull()
         val actualSex = actualVoiceName?.let { VoiceRules.isMale(it) }
@@ -224,7 +232,7 @@ class VoicePlugin(private val activity: Activity) : Plugin(activity) {
     private fun say(id: String, args: SpeakArgs) {
         val t = tts ?: return
         synchronized(speaking) {
-            choose(t, Locale.forLanguageTag(args.lang), args.male)
+            choose(t, Locale.forLanguageTag(args.lang), args.male, args.voiceName)
             t.setSpeechRate(args.rate.coerceIn(0.5f, 2f))
             sentences[id] = args to using
             if (t.speak(args.text, TextToSpeech.QUEUE_ADD, null, id) != TextToSpeech.SUCCESS) failed(id)
@@ -249,6 +257,47 @@ class VoicePlugin(private val activity: Activity) : Plugin(activity) {
 
     private fun iso(l: Locale) = runCatching { l.isO3Language }.getOrDefault(l.language)
     private fun land(l: Locale) = runCatching { l.isO3Country }.getOrDefault(l.country)
+
+    @Command
+    fun listVoices(invoke: Invoke) {
+        val t = tts
+        if (t == null || !ttsReady) {
+            invoke.resolve(JSObject().apply { put("male", app.tauri.plugin.JSArray()); put("female", app.tauri.plugin.JSArray()) })
+            return
+        }
+        val args = runCatching { invoke.parseArgs(ListVoicesArgs::class.java) }.getOrNull()
+        val want = Locale.forLanguageTag(args?.lang ?: "en-IN")
+        val wantIso = iso(want)
+        val wantCountry = land(want)
+        val all = runCatching { t.voices.orEmpty().filterNotNull() }.getOrDefault(emptyList())
+            .filter { iso(it.locale) == wantIso || (wantIso == "eng" && iso(it.locale) == "eng") }
+            .filter { TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED !in it.features.orEmpty() || it.isNetworkConnectionRequired }
+            .sortedWith(compareByDescending<Voice> { land(it.locale) == wantCountry }.thenBy { it.isNetworkConnectionRequired }.thenByDescending { it.quality }.thenBy { it.name })
+
+        val males = app.tauri.plugin.JSArray()
+        val females = app.tauri.plugin.JSArray()
+        var mCount = 0
+        var fCount = 0
+        for (v in all) {
+            val sex = VoiceRules.isMale(v.name)
+            val obj = JSObject().apply {
+                put("name", v.name)
+                put("label", humanVoiceLabel(v, sex, if (sex == true) mCount + 1 else fCount + 1))
+                put("lang", v.locale.toLanguageTag())
+                put("offline", !v.isNetworkConnectionRequired)
+            }
+            if (sex == true && mCount < 4) { males.put(obj); mCount++ }
+            else if (sex == false && fCount < 4) { females.put(obj); fCount++ }
+        }
+        invoke.resolve(JSObject().apply { put("male", males); put("female", females) })
+    }
+
+    private fun humanVoiceLabel(v: Voice, sex: Boolean?, index: Int): String {
+        val kind = if (sex == true) "Male" else if (sex == false) "Female" else "Voice"
+        val mode = if (v.isNetworkConnectionRequired) "Online" else "Offline"
+        val shortId = Regex("-x-([a-z]{3})").find(v.name.lowercase())?.groupValues?.get(1)?.uppercase() ?: ""
+        return "$kind $index${if (shortId.isNotEmpty()) " ($shortId)" else ""} · ${v.locale.country.ifBlank { v.locale.language }} · $mode"
+    }
 
     @Command
     fun speak(invoke: Invoke) {

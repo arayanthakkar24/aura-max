@@ -213,8 +213,16 @@ export async function listenOnce(lang: string): Promise<string> {
   return r?.text ?? '';
 }
 
-export async function speakNative(text: string, lang: string, male: boolean, rate: number): Promise<void> {
-  await invoke('plugin:ultronvoice|speak', { text, lang, male, rate });
+export type NativeVoice = { name: string; label: string; lang: string; offline: boolean };
+export type NativeVoiceList = { male: NativeVoice[]; female: NativeVoice[] };
+
+export async function listNativeVoices(lang: string): Promise<NativeVoiceList> {
+  if (!onNativePhone()) return { male: [], female: [] };
+  return invoke<NativeVoiceList>('plugin:ultronvoice|listVoices', { lang }).catch(() => ({ male: [], female: [] }));
+}
+
+export async function speakNative(text: string, lang: string, male: boolean, rate: number, voiceName = ''): Promise<void> {
+  await invoke('plugin:ultronvoice|speak', { text, lang, male, rate, voiceName });
 }
 
 export function stopNative(): void {

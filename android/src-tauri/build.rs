@@ -12,7 +12,7 @@ fn main() {
     };
     tauri_build::try_build(
         tauri_build::Attributes::new()
-            .plugin("ultronvoice", plugin(&["listen", "speak", "stop", "qr"]))
+            .plugin("ultronvoice", plugin(&["listen", "speak", "stop", "qr", "listVoices"]))
             .plugin(
                 "ultronbrain",
                 plugin(&[
@@ -41,6 +41,7 @@ fn main() {
                     "status",
                     "requestAssistantRole",
                     "setOrb",
+                    "setAccent",
                     "showNumbers",
                     "openNotificationSettings",
                     "notificationSummary",

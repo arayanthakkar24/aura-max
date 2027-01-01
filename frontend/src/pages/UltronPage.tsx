@@ -7,7 +7,9 @@ import { cameraCommand, checkLink, dropQueue, fetchHistory, hub, hudListening, i
 import { conversation, deleteChat, MAIN, MAX_LINES, newChat, openChat, readChats, renameChat, saveTurn, setLines, switchChat, type ChatLine, type Chats } from '../lib/chats';
 import { drawSphere, fire, makeMesh } from '../lib/neuralSphere';
 import { awake, giveUp, playOut } from '../lib/awake';
-import { isHindi, replyIn, replyLanguage } from '../lib/language';
+import { isGujarati, isHindi, replyIn, replyLanguage } from '../lib/language';
+import { parseSettingsCommand } from '../lib/settingsCommands';
+import { setFloatingOrbAccent } from '../lib/auraExtras';
 import { isBargeIn, isPastEcho, shouldBargeIn, STOP_WORDS } from '../lib/echo';
 import { matchesWakeWord, stripThroughWakeWord } from '../lib/wake';
 import { createRevealBuffer, revealNextSentence } from '../lib/speechSync';
@@ -52,7 +54,7 @@ type Line = { role: 'user' | 'ultron' | 'system'; text: string; meta?: string };
 const ACCENTS = {
   aura: { label: 'Aura blue', c: '#22d3ee' },
   neon: { label: 'Neon blue', c: '#38bdf8' },
-  arc: { label: 'Arc cyan', c: '#3ee6ff' },
+  arc: { label: 'Rose pink', c: '#ff4fa3' },
   violet: { label: 'Violet', c: '#818cf8' },
   emerald: { label: 'Emerald', c: '#3dffa8' },
   gold: { label: 'Gold', c: '#ffc247' },
@@ -77,7 +79,7 @@ const isMaleVoice = (id: string) => id[1] === 'm';
 export type Settings = {
   accent: Accent;
   ears: 'browser' | 'whisper'; // browser = Edge/Chrome cloud recognition, live + fast
-  lang: 'en-IN' | 'en-GB' | 'en-US' | 'hi-IN' | 'pt-BR' | 'es-ES' | 'it-IT';
+  lang: 'en-IN' | 'hi-IN' | 'gu-IN' | 'pt-BR' | 'es-ES' | 'it-IT';
   engine: 'ultron' | 'browser' | 'kokoro';
   browserVoice: string; // '' = best British voice available
   kokoroVoice: string;
@@ -160,6 +162,8 @@ function loadSettings(): Settings {
     if (saved.aura !== 1) Object.assign(saved, { aura: 1, accent: 'aura' });
     // An older build saved the humanoid as an orb style; it is a separate look now.
     if (saved.orb !== 'neural' && saved.orb !== 'classic') delete saved.orb;
+    // Remove English UK/US from saved configs — migrate cleanly to English (India)
+    if (saved.lang === 'en-GB' || saved.lang === 'en-US') saved.lang = 'en-IN';
     // Phone, once: everyone starts with the neural orb, then chooses their own default in Settings.
     if (onPhone() && !saved.look) Object.assign(saved, { look: 'orb', orb: 'neural' });
     if (!HAS_BROWSER_VOICE && !onNativePhone() && saved.engine === 'browser') saved.engine = 'ultron'; // it would be silent
@@ -990,15 +994,27 @@ export function UltronPage() {
     if (sourceRef.current === src) sourceRef.current = null;
   }, []);
 
+  // Sync chosen accent color to the Humanoid iframe & floating Android orb.
+  useEffect(() => {
+    const hex = ACCENTS[settings.accent].c;
+    humanoidRef.current?.contentWindow?.postMessage({ accent: hex }, '*');
+    void setFloatingOrbAccent(hex);
+  }, [settings.accent, look, headReady]);
+
   const playBrowser = useCallback(
     (text: string, runId: number) =>
       new Promise<void>((resolve) => {
         if (runId !== runIdRef.current) return resolve();
         const s = settingsRef.current;
-        // Hindi needs a Hindi voice: an English one mangles it
         const hindi = isHindi(text);
+        const gujarati = isGujarati(text);
+        const ttsLang = gujarati ? 'gu-IN' : hindi ? 'hi-IN' : s.lang;
         // Android's WebView has no speechSynthesis: the phone's own voice instead.
-        if (onNativePhone()) return void speakNative(text, hindi ? 'hi-IN' : s.lang, isMaleVoice(s.kokoroVoice), s.rate).catch(() => undefined).then(resolve);
+        if (onNativePhone()) {
+          return void speakNative(text, ttsLang, isMaleVoice(s.kokoroVoice), s.rate, s.browserVoice)
+            .catch(() => undefined)
+            .then(resolve);
+        }
         if (!HAS_BROWSER_VOICE) return resolve(); // the reply is still on screen
         const u = new SpeechSynthesisUtterance(text);
         const v = hindi ? speechSynthesis.getVoices().find((x) => x.lang === 'hi-IN') : pickBrowserVoice(s.browserVoice);
@@ -1078,6 +1094,23 @@ export function UltronPage() {
           abortRef.current = null;
           return go('idle');
         }
+      }
+      const settingCmd = parseSettingsCommand(text);
+      if (settingCmd) {
+        if (settingCmd.kind === 'name') update({ callMe: settingCmd.value });
+        else if (settingCmd.kind === 'color') update({ accent: settingCmd.value });
+        else if (settingCmd.kind === 'look') {
+          if (settingCmd.value === 'humanoid') { update({ look: 'humanoid' }); setLook('humanoid'); }
+          else { update({ look: 'orb', orb: settingCmd.value }); setLook('orb'); }
+        } else if (settingCmd.kind === 'voice') {
+          update({ kokoroVoice: settingCmd.male ? 'bm_george' : 'bf_emma', browserVoice: '' });
+        }
+        say({ role: 'ultron', text: settingCmd.say });
+        go('speaking');
+        await playBrowser(settingCmd.say, runId);
+        if (runId !== runIdRef.current) return;
+        abortRef.current = null;
+        return resume();
       }
       const newLook = onNativePhone() && !task ? lookCommand(text) : null;
       if (newLook) setLook(newLook);
@@ -1998,6 +2031,7 @@ export function UltronPage() {
           heard={heardLive}
           callMe={settings.callMe}
           look={look}
+          orbStyle={settings.orb}
           vision={vision}
           pilot={flying}
           onPilot={tapPilot}
@@ -2011,7 +2045,17 @@ export function UltronPage() {
           onDeleteChat={(id) => (id === MAIN && dropQueue(), showChat(() => deleteChat(id)))}
           waking={look === 'humanoid' && !headReady && !vision}
           update={!!updates.update}
-          onLook={() => setLook(look === 'orb' ? 'humanoid' : 'orb')}
+          onLook={() => {
+            if (look === 'orb' && settings.orb === 'neural') {
+              update({ look: 'orb', orb: 'classic' });
+            } else if (look === 'orb' && settings.orb === 'classic') {
+              update({ look: 'humanoid' });
+              setLook('humanoid');
+            } else {
+              update({ look: 'orb', orb: 'neural' });
+              setLook('orb');
+            }
+          }}
           onVision={() => setVision((v) => !v)}
           onSettings={() => (setSettingsPage('menu'), setShowSettings(true))}
           onCore={onCore}

@@ -100,6 +100,7 @@ export function PhoneHud(p: Parameters<typeof ChatBar>[0] & {
   heard: string;
   callMe: string;
   look: 'orb' | 'humanoid';
+  orbStyle?: 'neural' | 'classic';
   waking: boolean; // the humanoid is loading
   update: boolean; // a new version is out: a dot on Settings
   vision: boolean;
@@ -159,8 +160,18 @@ export function PhoneHud(p: Parameters<typeof ChatBar>[0] & {
           <span className={p.linked ? 'on' : ''}>{p.linked ? 'Linked to your PC' : native ? 'Standalone' : 'Not linked'}</span>
         </div>
         {native && (
-          <button className="ph-ico" onClick={p.onLook} aria-label={p.look === 'orb' ? 'Show the humanoid' : 'Show the orb'}>
-            {p.look === 'orb' ? <PersonStanding size={22} /> : <Orbit size={22} />}
+          <button
+            className="ph-ico"
+            onClick={p.onLook}
+            aria-label={
+              p.look === 'humanoid'
+                ? 'Switch to Neural Orb'
+                : p.orbStyle === 'classic'
+                  ? 'Switch to Humanoid'
+                  : 'Switch to Web Orb'
+            }
+          >
+            {p.look === 'orb' ? <Orbit size={22} /> : <PersonStanding size={22} />}
           </button>
         )}
         <button className="ph-ico" onClick={() => p.onSheet('chat')} aria-label="Chat and activity">

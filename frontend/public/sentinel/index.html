@@ -1361,9 +1361,38 @@ function deformPoint(p) {
 }
 
 
-// ------------------------------------------------------------------------------------------------ the Ultron window
+// ------------------------------------------------------------------------------------------------ dynamic accent color
+function setAccent(hex) {
+  if (!/^#[0-9a-f]{6}$/i.test(hex || '')) return;
+  const base = new THREE.Color(hex);
+  const hsl = {};
+  base.getHSL(hsl);
+  C.bright.copy(base);
+  C.deep.setHSL(hsl.h, Math.min(1, hsl.s * 0.95), Math.max(0.08, hsl.l * 0.42));
+  C.crimson.setHSL(hsl.h, Math.min(1, hsl.s * 0.9), Math.max(0.12, hsl.l * 0.56));
+  C.orange.setHSL((hsl.h + 0.04) % 1, Math.min(1, hsl.s), Math.min(0.68, hsl.l + 0.05));
+  C.amber.setHSL((hsl.h + 0.08) % 1, Math.min(1, hsl.s * 0.92), Math.min(0.76, hsl.l + 0.14));
+  C.gold.setHSL((hsl.h + 0.06) % 1, Math.min(1, hsl.s * 0.85), Math.min(0.72, hsl.l + 0.12));
+  C.white.setHSL(hsl.h, 0.25, 0.95);
+  document.body.style.color = hex;
+  const bg0 = new THREE.Color().setHSL(hsl.h, hsl.s * 0.75, 0.14).getStyle();
+  const bg1 = new THREE.Color().setHSL(hsl.h, hsl.s * 0.72, 0.08).getStyle();
+  const bg2 = new THREE.Color().setHSL(hsl.h, hsl.s * 0.68, 0.025).getStyle();
+  const bgc = document.createElement('canvas'); bgc.width = 512; bgc.height = 512;
+  const g = bgc.getContext('2d'), r = g.createRadialGradient(256, 200, 20, 256, 256, 400);
+  r.addColorStop(0, bg0); r.addColorStop(0.5, bg1); r.addColorStop(1, bg2);
+  g.fillStyle = r; g.fillRect(0, 0, 512, 512);
+  const t = new THREE.CanvasTexture(bgc); t.colorSpace = THREE.SRGBColorSpace;
+  scene.background = t;
+}
+
+// ------------------------------------------------------------------------------------------------ the Aura window
 const OK_PARENT = (o) => { try { const u = new URL(o); return ['localhost', '127.0.0.1', 'tauri.localhost'].includes(u.hostname) && u.port === location.port; } catch { return false; } };
-addEventListener('message', (e) => { if (OK_PARENT(e.origin) && e.data?.state) setState(e.data.state, 'ultron'); });
+addEventListener('message', (e) => {
+  if (!OK_PARENT(e.origin)) return;
+  if (e.data?.state) setState(e.data.state, 'ultron');
+  if (e.data?.accent) setAccent(e.data.accent);
+});
 
 // ------------------------------------------------------------------------------------------------ sizing & loop
 function fit() {

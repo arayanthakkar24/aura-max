@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 
 import { ArrowLeft, AudioLines, ChevronRight, CircleHelp, ExternalLink, Heart, KeyRound, MessageSquareText, Monitor, Palette, type LucideIcon } from 'lucide-react';
 import { cloudNames, errorText, openKeyPage } from '../lib/brain';
 import { getExtrasStatus, getNotificationSummary, openNotificationSettings, requestAssistantRole, setFloatingOrb, toggleShowNumbers, type AuraExtrasStatus } from '../lib/auraExtras';
-import { onWebPhone, type PhoneLink } from '../lib/phone';
+import { listNativeVoices, onWebPhone, speakNative, stopNative, type NativeVoiceList, type PhoneLink } from '../lib/phone';
 import { NOTES, type Notes } from '../lib/releaseNotes';
 import type { License } from '../lib/license';
 import type { Settings } from '../pages/UltronPage';
@@ -36,9 +36,8 @@ const TITLES: Record<SettingsPage, string> = {
 };
 const LANGS: Record<Settings['lang'], string> = {
   'en-IN': 'English (India)',
-  'en-GB': 'English (UK)',
-  'en-US': 'English (US)',
   'hi-IN': 'Hindi',
+  'gu-IN': 'Gujarati',
   'pt-BR': 'Português (Brasil)',
   'es-ES': 'Español',
   'it-IT': 'Italiano',
@@ -92,9 +91,13 @@ export function PhoneSettings(p: Props) {
   const gemma = useGemma();
   const [extras, setExtras] = useState<AuraExtrasStatus | null>(null);
   const [extrasNote, setExtrasNote] = useState('');
+  const [nativeVoices, setNativeVoices] = useState<NativeVoiceList>({ male: [], female: [] });
   useEffect(() => {
     if (!web && (page === 'menu' || page === 'extras')) void getExtrasStatus().then(setExtras);
   }, [web, page]);
+  useEffect(() => {
+    if (!web && page === 'voice') void listNativeVoices(s.lang).then(setNativeVoices);
+  }, [web, page, s.lang]);
   const title = useRef<HTMLHeadingElement>(null);
   const body = useRef<HTMLElement>(null);
   useEffect(() => {
@@ -150,7 +153,7 @@ export function PhoneSettings(p: Props) {
           <>
             <Card>
               <Row name="Default assistant (ROLE_ASSISTANT)" now={extras?.defaultAssistant ? 'Active' : 'Tap to set Aura as default'} onClick={() => void requestAssistantRole()} />
-              <Row name="Floating Aura orb" now={extras?.orbRunning ? 'Running — tap to hide' : extras?.overlayAllowed ? 'Off — tap to show' : 'Permission required'} onClick={() => void setFloatingOrb(!extras?.orbRunning).then(() => getExtrasStatus().then(setExtras))} />
+              <Row name="Floating Aura orb" now={extras?.orbRunning ? 'Running — tap to hide' : extras?.overlayAllowed ? 'Off — tap to show' : 'Permission required'} onClick={() => void setFloatingOrb(!extras?.orbRunning, p.accents[s.accent].c).then(() => getExtrasStatus().then(setExtras))} />
               <Row name="Show Numbers overlay" now={extras?.pilotReady ? 'Accessibility ready — tap to toggle' : 'Enable Aura Pilot in Accessibility first'} onClick={() => void toggleShowNumbers().then((r) => setExtrasNote(r ? (r.on ? 'Show Numbers turned on.' : 'Show Numbers turned off.') : 'Enable Aura Pilot in Android Accessibility settings first.'))} />
               <Row name="Notification intelligence" now={extras?.notificationsConnected ? `Connected (${extras.notificationCount} captured)` : 'Tap to enable Notification Access'} onClick={() => void openNotificationSettings()} />
               <Row name="Summarize notifications" now="Read a redacted summary of recent alerts" onClick={() => void getNotificationSummary().then(setExtrasNote)} />
@@ -197,7 +200,35 @@ export function PhoneSettings(p: Props) {
               </label>
             )}
             {!p.linked && !web ? (
-              <Pick name="Voice" now={male ? 'bm_george' : 'bf_emma'} from={[['bm_george', 'Male'], ['bf_emma', 'Female']]} onPick={(v) => update({ kokoroVoice: v })} />
+              <>
+                <Pick name="Voice gender" now={male ? 'bm_george' : 'bf_emma'} from={[['bm_george', 'Male'], ['bf_emma', 'Female']]} onPick={(v) => update({ kokoroVoice: v, browserVoice: '' })} />
+                {(() => {
+                  const pool = male ? nativeVoices.male : nativeVoices.female;
+                  const sample = s.lang === 'hi-IN' ? 'नमस्ते, मैं Aura हूँ।' : s.lang === 'gu-IN' ? 'નમસ્તે, હું Aura છું.' : 'Hello, I am Aura, ready to help.';
+                  if (!pool.length) {
+                    return <p className="jv-hint">No specific {male ? 'male' : 'female'} voices reported by your phone’s TTS engine for {LANGS[s.lang]} yet. System default will be used.</p>;
+                  }
+                  return (
+                    <Card>
+                      {pool.map((v) => (
+                        <div key={v.name} className="ps-row">
+                          <span style={{ cursor: 'pointer' }} onClick={() => update({ browserVoice: v.name })}>
+                            <b>{v.label}{s.browserVoice === v.name ? ' ✓' : ''}</b>
+                            <small>{v.lang}</small>
+                          </span>
+                          <button
+                            className="jv-reset"
+                            style={{ width: 'auto', minHeight: 36, padding: '0 14px' }}
+                            onClick={() => (stopNative(), void speakNative(sample, s.lang, male, s.rate, v.name).catch(() => undefined))}
+                          >
+                            Preview
+                          </button>
+                        </div>
+                      ))}
+                    </Card>
+                  );
+                })()}
+              </>
             ) : s.engine === 'browser' ? (
               <label>
                 Voice
@@ -274,11 +305,7 @@ export function PhoneSettings(p: Props) {
         {page === 'about' && (
           <>
             {!web && <UpdateRow s={p.updates} />}
-            <Card>
-              {!web && <Row name="What’s new" now="What changed in each version" onClick={() => go('notes')} />}
-              <Row name="What you can say" now="Examples for everything Aura does" onClick={() => go('help')} />
-            </Card>
-            <p className="jv-hint">Aura is a modified version of Aura, licensed under the Apache License 2.0.</p>
+            <p className="jv-hint">Aura is licensed under the Apache License 2.0. Modified version of OpenUltron.</p>
             <Reset onReset={p.onReset} />
           </>
         )}

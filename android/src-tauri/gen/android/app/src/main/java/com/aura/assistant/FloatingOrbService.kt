@@ -30,6 +30,7 @@ import kotlin.math.abs
 class FloatingOrbService : Service() {
     private var wm: WindowManager? = null
     private var root: LinearLayout? = null
+    private var orbView: TextView? = null
     private var panel: LinearLayout? = null
     private var expanded = false
 
@@ -39,6 +40,9 @@ class FloatingOrbService : Service() {
         if (intent?.action == ACTION_STOP || !Settings.canDrawOverlays(this)) {
             stopSelf()
             return START_NOT_STICKY
+        }
+        intent?.getStringExtra(EXTRA_ACCENT)?.takeIf { Regex("^#[0-9a-fA-F]{6}$").matches(it) }?.let {
+            currentAccentHex = it
         }
         val nm = getSystemService(NotificationManager::class.java)
         nm.createNotificationChannel(NotificationChannel(CHANNEL_ID, "Aura Orb", NotificationManager.IMPORTANCE_LOW))
@@ -53,9 +57,26 @@ class FloatingOrbService : Service() {
         } else {
             startForeground(NOTIF_ID, notif)
         }
-        if (root == null) showOrb()
+        if (root == null) showOrb() else applyAccent(currentAccentHex)
         isRunning = true
         return START_STICKY
+    }
+
+    private fun applyAccent(hex: String) {
+        val d = resources.displayMetrics.density
+        fun px(v: Int) = (v * d).toInt()
+        val accent = runCatching { Color.parseColor(hex) }.getOrDefault(Color.parseColor("#22d3ee"))
+        val darkFill = Color.argb(230, Color.red(accent) / 8, Color.green(accent) / 8, Color.blue(accent) / 8)
+        orbView?.background = GradientDrawable().apply {
+            shape = GradientDrawable.OVAL
+            setColor(darkFill)
+            setStroke(px(2), accent)
+        }
+        panel?.background = GradientDrawable().apply {
+            setColor(Color.argb(242, 6, 10, 18))
+            cornerRadius = 16 * d
+            setStroke(px(1), Color.argb(170, Color.red(accent), Color.green(accent), Color.blue(accent)))
+        }
     }
 
     @SuppressLint("ClickableViewAccessibility", "SetTextI18n")
@@ -151,13 +172,16 @@ class FloatingOrbService : Service() {
         container.addView(quickPanel, LinearLayout.LayoutParams(px(150), WindowManager.LayoutParams.WRAP_CONTENT).apply { topMargin = px(8) })
         runCatching { manager.addView(container, lp) }
         root = container
+        orbView = orb
         panel = quickPanel
+        applyAccent(currentAccentHex)
     }
 
     override fun onDestroy() {
         isRunning = false
         root?.let { runCatching { wm?.removeView(it) } }
         root = null
+        orbView = null
         panel = null
         super.onDestroy()
     }
@@ -166,9 +190,21 @@ class FloatingOrbService : Service() {
         const val CHANNEL_ID = "aura_orb"
         const val NOTIF_ID = 4201
         const val ACTION_STOP = "com.aura.assistant.ACTION_STOP_ORB"
+        const val EXTRA_ACCENT = "accent"
+        @Volatile var currentAccentHex = "#22d3ee"
         @Volatile var isRunning = false
-        fun start(context: Context) {
-            if (Settings.canDrawOverlays(context)) context.startForegroundService(Intent(context, FloatingOrbService::class.java))
+        fun start(context: Context, accentHex: String? = null) {
+            if (!Settings.canDrawOverlays(context)) return
+            val i = Intent(context, FloatingOrbService::class.java)
+            if (!accentHex.isNullOrBlank()) i.putExtra(EXTRA_ACCENT, accentHex)
+            context.startForegroundService(i)
+        }
+        fun updateAccent(context: Context, accentHex: String) {
+            if (!Regex("^#[0-9a-fA-F]{6}$").matches(accentHex)) return
+            currentAccentHex = accentHex
+            if (isRunning) {
+                context.startForegroundService(Intent(context, FloatingOrbService::class.java).putExtra(EXTRA_ACCENT, accentHex))
+            }
         }
         fun stop(context: Context) {
             context.stopService(Intent(context, FloatingOrbService::class.java))

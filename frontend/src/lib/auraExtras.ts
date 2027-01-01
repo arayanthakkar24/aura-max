@@ -18,10 +18,15 @@ export async function getExtrasStatus(): Promise<AuraExtrasStatus | null> {
 export const requestAssistantRole = () =>
   onNativePhone() ? invoke('plugin:auraextras|requestAssistantRole').catch(() => undefined) : Promise.resolve();
 
-export const setFloatingOrb = (on: boolean) =>
+export const setFloatingOrb = (on: boolean, accent = '') =>
   onNativePhone()
-    ? invoke<{ running: boolean; needsPermission?: boolean }>('plugin:auraextras|setOrb', { on }).catch(() => ({ running: false }))
+    ? invoke<{ running: boolean; needsPermission?: boolean }>('plugin:auraextras|setOrb', { on, accent }).catch(() => ({ running: false }))
     : Promise.resolve({ running: false });
+
+export const setFloatingOrbAccent = (accent: string) =>
+  onNativePhone()
+    ? invoke('plugin:auraextras|setAccent', { accent }).catch(() => undefined)
+    : Promise.resolve();
 
 export const toggleShowNumbers = () =>
   onNativePhone()

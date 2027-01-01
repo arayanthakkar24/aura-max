@@ -21,6 +21,12 @@ class ExtraTaskArgs {
 @InvokeArg
 class ToggleArgs {
     var on: Boolean = false
+    var accent: String = ""
+}
+
+@InvokeArg
+class AccentArgs {
+    var accent: String = ""
 }
 
 /** Tauri bridge exposing new native Android capabilities to the unchanged Aura HUD. */
@@ -46,7 +52,8 @@ class AuraExtrasPlugin(private val activity: Activity) : Plugin(activity) {
 
     @Command
     fun setOrb(invoke: Invoke) {
-        val on = invoke.parseArgs(ToggleArgs::class.java).on
+        val args = invoke.parseArgs(ToggleArgs::class.java)
+        val on = args.on
         if (on && !Settings.canDrawOverlays(activity)) {
             activity.startActivity(
                 Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:${activity.packageName}"))
@@ -54,8 +61,15 @@ class AuraExtrasPlugin(private val activity: Activity) : Plugin(activity) {
             )
             return invoke.resolve(JSObject().apply { put("running", false); put("needsPermission", true) })
         }
-        if (on) FloatingOrbService.start(activity) else FloatingOrbService.stop(activity)
+        if (on) FloatingOrbService.start(activity, args.accent.ifBlank { null }) else FloatingOrbService.stop(activity)
         invoke.resolve(JSObject().apply { put("running", on) })
+    }
+
+    @Command
+    fun setAccent(invoke: Invoke) {
+        val accent = invoke.parseArgs(AccentArgs::class.java).accent
+        FloatingOrbService.updateAccent(activity, accent)
+        invoke.resolve()
     }
 
     @Command
