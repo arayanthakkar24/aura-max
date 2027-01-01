@@ -1,7 +1,21 @@
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { ArrowLeft, AudioLines, ChevronRight, CircleHelp, ExternalLink, Heart, KeyRound, MessageSquareText, Monitor, Palette, type LucideIcon } from 'lucide-react';
 import { cloudNames, errorText, openKeyPage } from '../lib/brain';
-import { getExtrasStatus, requestAssistantRole, setFloatingOrb, toggleShowNumbers, type AuraExtrasStatus } from '../lib/auraExtras';
+import {
+  getDeviceState,
+  getExtrasStatus,
+  hideCursor,
+  moveCursor,
+  requestAssistantRole,
+  setAutoScroll,
+  setAutoSkipAds,
+  setFloatingOrb,
+  stopAutoScroll,
+  toggleShowNumbers,
+  toggleTorch,
+  windowAction,
+  type AuraExtrasStatus,
+} from '../lib/auraExtras';
 import { allowPilot, openAppInfo } from '../lib/pilot';
 import { listNativeVoices, onWebPhone, speakNative, stopNative, type NativeVoiceList, type PhoneLink } from '../lib/phone';
 import { NOTES, type Notes } from '../lib/releaseNotes';
@@ -160,6 +174,15 @@ export function PhoneSettings(p: Props) {
             <Card>
               <Row name="1. Open Accessibility (Aura Pilot)" now={extras?.pilotReady ? 'Enabled and running' : 'Off — tap to enable (auto-hides floating orb)'} onClick={() => void allowPilot()} />
               <Row name="2. Open App info (Android 13–16 unlock)" now="Tap ⋮ → Allow restricted settings if blocked" onClick={() => void openAppInfo()} />
+            </Card>
+            <Card>
+              <Switch name="Auto-Skip Ads (opt-in)" now={extras?.autoSkipAds ? `On (${extras.adsSkipped ?? 0} skipped) — only Skip / Skip Ad in media apps` : 'Off — never taps install, buy or subscribe'} on={!!extras?.autoSkipAds} onFlip={(on) => void setAutoSkipAds(on).then(() => getExtrasStatus().then(setExtras))} />
+              <Row name="Auto-Scroll" now={extras?.autoScrollRunning ? 'Running — tap to stop' : 'Off — tap to start scrolling down (touch pauses)'} onClick={() => void (extras?.autoScrollRunning ? stopAutoScroll() : setAutoScroll('down')).then(() => getExtrasStatus().then(setExtras))} />
+              <Row name="Pointer cursor" now="Show or hide floating pointer cursor at center" onClick={() => void moveCursor(500, 500).then(() => setExtrasNote('Pointer cursor shown at center.'))} />
+              <Row name="Hide pointer cursor" now="Remove pointer cursor overlay" onClick={() => void hideCursor().then(() => setExtrasNote('Pointer cursor hidden.'))} />
+              <Row name="Flashlight" now={extras?.torchOn ? 'On — tap to turn off' : 'Off — tap to toggle'} onClick={() => void toggleTorch().then((r) => (setExtrasNote(r.said), getExtrasStatus().then(setExtras)))} />
+              <Row name="Split screen" now="Toggle Android split-screen mode" onClick={() => void windowAction('split_screen').then(setExtrasNote)} />
+              <Row name="Device status" now="Battery, Wi-Fi, volume and free storage" onClick={() => void getDeviceState().then((d) => setExtrasNote(d ? `Battery ${d.batteryPercent}%${d.charging ? ' (charging)' : ''}, ${d.wifi ? 'Wi-Fi' : d.connected ? 'Mobile data' : 'Offline'}, Volume ${d.volumePercent}%, Free ${d.freeStorageGb} GB.` : 'Unable to read device state.'))} />
             </Card>
             <p className="jv-hint">Safety Floor active: passwords, PINs, OTPs, and card details are blocked. Send, call, pay, delete, and post always ask for your Yes first.{extras?.mistakeRules ? ` (${extras.mistakeRules} mistake rule${extras.mistakeRules === 1 ? '' : 's'} saved.)` : ''}</p>
             {extrasNote && <p style={{ padding: '0 4px', opacity: 0.85, fontSize: 13 }} role="status">{extrasNote}</p>}

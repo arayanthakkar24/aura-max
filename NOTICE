@@ -79,3 +79,8 @@ Files adapted from DeepX Jarvis:
 - `app/src/main/java/ai/skydive/agent/capabilities/SpokenNumberNormalizer.kt` & `automation/VoiceNumbers.kt` -> `VoiceNumbers.kt` (extended with Gujarati digits & words)
 - `app/src/main/java/ai/skydive/agent/accessibility/ScreenReliability.kt` & `screen/ActionVerifier.kt` -> `ScreenReliability.kt`
 - `app/src/main/java/ai/skydive/agent/automation/MistakeRuleEngine.kt` -> `MistakeRuleEngine.kt`
+- `app/src/main/java/ai/skydive/agent/overlay/CursorIdle.kt` -> `PointerCursorOverlay.kt` (idle rocking math originally MIT `fundotinc/joyride`)
+- `app/src/main/java/ai/skydive/agent/core/AutomationSettings.kt` & `automation/PlaybackControl.kt` -> `AutoScrollController.kt`
+- `app/src/main/java/ai/skydive/agent/accessibility/SkydiveAccessibilityService.kt` (ad-skip helper) -> `AdSkipper.kt`
+- `app/src/main/java/ai/skydive/agent/automation/PlaybackControl.kt`, `BackNavigation.kt`, `DocumentVoice.kt` -> `MediaBackVoice.kt`
+- `app/src/main/java/ai/skydive/agent/capabilities/SystemSettingsHub.kt` & `WindowControlHub.kt` -> `SystemWindowHub.kt`

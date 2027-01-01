@@ -76,6 +76,77 @@ class PilotService : AccessibilityService() {
     private var numbersView: ShowNumbersView? = null
     @Volatile private var numberedEpoch: ScreenReliability.TreeEpoch? = null
     @Volatile private var numberedTargets: List<Pair<NumberedTarget, Item>> = emptyList()
+    private var cursorView: PointerCursorView? = null
+
+    /** D6: Show/move floating pointer cursor to normalized (0..1000) coordinates. */
+    fun moveCursor(normX: Int, normY: Int) {
+        main.post {
+            val manager = getSystemService(WindowManager::class.java)
+            val view = cursorView ?: PointerCursorView(this).also { v ->
+                val lp = WindowManager.LayoutParams(
+                    WindowManager.LayoutParams.MATCH_PARENT,
+                    WindowManager.LayoutParams.MATCH_PARENT,
+                    WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+                    WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+                    PixelFormat.TRANSLUCENT,
+                )
+                runCatching { manager.addView(v, lp) }
+                cursorView = v
+            }
+            view.setAccent(FloatingOrbService.currentAccentHex)
+            val x = CrossScriptMatcher.norm1000ToPixelX(normX, resources.displayMetrics.widthPixels)
+            val y = CrossScriptMatcher.norm1000ToPixelY(normY, resources.displayMetrics.heightPixels)
+            view.moveToPoint(x, y)
+        }
+    }
+
+    fun hideCursor() {
+        main.post {
+            cursorView?.let { runCatching { getSystemService(WindowManager::class.java).removeView(it) } }
+            cursorView = null
+        }
+    }
+
+    /** D6: Tap directly at the current cursor point (checks SafetyGuard & blocked apps first). */
+    fun tapAtCursor(): String {
+        val (x, y) = cursorView?.currentPoint() ?: return "Show the cursor first."
+        val front = rootInActiveWindow?.packageName?.toString().orEmpty()
+        if (PilotRules.blocked(front, appName(front))) return "Blocked on sensitive app."
+        val screen = runCatching { readOnce() }.getOrNull()
+        val hit = screen?.items?.firstOrNull { item ->
+            val r = Rect().also { item.node.getBoundsInScreen(it) }
+            r.contains(x.toInt(), y.toInt())
+        }
+        if (hit != null && SafetyGuard.isSecureOrPasswordNode(hit.node)) return "Blocked: password/OTP field."
+        if (hit != null && screen != null) {
+            main.post { cursorView?.showTapRipple(x, y) }
+            return runCatching {
+                if (click(hit, screen)) "Tapped at cursor." else "The tap didn't work."
+            }.getOrElse { it.message ?: "Stopped." }
+        }
+        main.post { cursorView?.showTapRipple(x, y) }
+        val p = Path().apply { moveTo(x, y); lineTo(x + 0.5f, y + 0.5f) }
+        return if (gesture(p, ScreenReliability.TAP_STROKE_MS)) "Tapped at cursor." else "Tap cancelled."
+    }
+
+    /** D7: Start hands-free continuous auto-scrolling (pauses automatically on human touch). */
+    fun startAutoScroll(direction: String, intervalMs: Long = AutoScrollController.getIntervalMs(this)): Boolean =
+        AutoScrollController.start(
+            context = this,
+            direction = direction,
+            intervalMs = intervalMs,
+            performSwipe = { dir ->
+                val w = resources.displayMetrics.widthPixels.toFloat()
+                val h = resources.displayMetrics.heightPixels.toFloat()
+                gesture(AutoScrollController.buildSwipePath(dir, w, h), 420L)
+            },
+            canContinue = {
+                val pkg = rootInActiveWindow?.packageName?.toString().orEmpty()
+                pkg.isNotBlank() && pkg != packageName && !PilotRules.blocked(pkg, appName(pkg))
+            },
+        )
+
+    fun stopAutoScroll() = AutoScrollController.stop()
 
     fun toggleShowNumbers(): Boolean {
         if (numbersVisible) { hideNumbers(); return false }
@@ -175,11 +246,25 @@ class PilotService : AccessibilityService() {
         on = this
         MistakeRuleEngine.init(this)
     }
-    override fun onUnbind(intent: Intent?): Boolean { on = null; halt("Pilot was switched off."); return super.onUnbind(intent) }
-    override fun onInterrupt() = halt("Android stopped me.")
+    override fun onUnbind(intent: Intent?): Boolean {
+        on = null
+        AutoScrollController.stop()
+        hideCursor()
+        hideNumbers()
+        halt("Pilot was switched off.")
+        return super.onUnbind(intent)
+    }
+    override fun onInterrupt() {
+        AutoScrollController.stop()
+        halt("Android stopped me.")
+    }
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         lastEvent = SystemClock.uptimeMillis()
-        if (event?.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED && event.packageName != packageName) openedPage = lastEvent
+        val evtPkg = event?.packageName?.toString().orEmpty()
+        if (event?.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED && evtPkg != packageName) openedPage = lastEvent
+        if (event?.eventType == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED && AdSkipper.isEnabled(this) && AdSkipper.isMediaApp(evtPkg)) {
+            AdSkipper.trySkip(rootInActiveWindow, evtPkg)
+        }
         if (learning && event != null) AccessibilityEvent.obtain(event).let { e -> hand.post { if (learning) watch(e) } } // Android reuses the event
     }
 
@@ -193,6 +278,7 @@ class PilotService : AccessibilityService() {
     }
 
     fun halt(why: String) {
+        AutoScrollController.stop()
         if (!running) return
         stopped = why
         answers.offer(false)

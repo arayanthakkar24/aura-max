@@ -53,7 +53,7 @@ it('keeps every setting reachable', () => {
     ['talk', ['Replies', 'Aura calls you', 'Who made it']],
     ['talk', ['ADHD mode'], linked],
     ['look', ['Neural orb', 'Web orb', 'Humanoid', 'aria-label="Violet"']],
-    ['extras', ['Default assistant', 'Floating Aura orb', 'Show Numbers', 'Open Accessibility', 'Open App info']],
+    ['extras', ['Default assistant', 'Floating Aura orb', 'Show Numbers', 'Open Accessibility', 'Open App info', 'Auto-Skip Ads', 'Auto-Scroll', 'Pointer cursor', 'Flashlight', 'Split screen']],
     ['about', ['Check for updates', 'Reset settings']],
   ];
   for (const [page, texts, more] of on) for (const t of texts) expect(html(page, more), page).toContain(t);

@@ -46,7 +46,24 @@ class MistakeArgs {
     var utterance: String = ""
 }
 
-/** Tauri bridge exposing kept Android features (A1/A2/A3) and Batch 1 phone control helpers. */
+@InvokeArg
+class CursorArgs {
+    var x: Int = 500
+    var y: Int = 500
+}
+
+@InvokeArg
+class ScrollArgs {
+    var direction: String = "down"
+    var intervalMs: Long = AutoScrollController.DEFAULT_INTERVAL_MS
+}
+
+@InvokeArg
+class ActionArgs {
+    var action: String = ""
+}
+
+/** Tauri bridge exposing kept Android features (A1/A2/A3) and Batch 1–2 phone control helpers. */
 @TauriPlugin
 class AuraExtrasPlugin(private val activity: Activity) : Plugin(activity) {
     private val work = Executors.newSingleThreadExecutor()
@@ -59,6 +76,10 @@ class AuraExtrasPlugin(private val activity: Activity) : Plugin(activity) {
             put("orbRunning", FloatingOrbService.isRunning)
             put("pilotReady", PilotService.on != null)
             put("mistakeRules", MistakeRuleEngine.ruleCount(activity))
+            put("autoScrollRunning", AutoScrollController.isRunning())
+            put("autoSkipAds", AdSkipper.isEnabled(activity))
+            put("adsSkipped", AdSkipper.skippedCount.get())
+            put("torchOn", SystemWindowHub.isTorchOn())
         },
     )
 
@@ -122,6 +143,98 @@ class AuraExtrasPlugin(private val activity: Activity) : Plugin(activity) {
         val utterance = invoke.parseArgs(MistakeArgs::class.java).utterance
         val saved = MistakeRuleEngine.saveCorrection(activity, utterance)
         invoke.resolve(JSObject().apply { put("saved", saved != null); put("summary", saved?.summary ?: "") })
+    }
+
+    @Command
+    fun moveCursor(invoke: Invoke) {
+        val svc = PilotService.on ?: return invoke.reject("off")
+        val a = invoke.parseArgs(CursorArgs::class.java)
+        svc.moveCursor(a.x, a.y)
+        invoke.resolve()
+    }
+
+    @Command
+    fun tapAtCursor(invoke: Invoke) {
+        val svc = PilotService.on ?: return invoke.reject("off")
+        work.execute { invoke.resolve(JSObject().apply { put("said", svc.tapAtCursor()) }) }
+    }
+
+    @Command
+    fun hideCursor(invoke: Invoke) {
+        PilotService.on?.hideCursor()
+        invoke.resolve()
+    }
+
+    @Command
+    fun setAutoScroll(invoke: Invoke) {
+        val svc = PilotService.on ?: return invoke.reject("off")
+        val a = invoke.parseArgs(ScrollArgs::class.java)
+        val ok = svc.startAutoScroll(a.direction, a.intervalMs)
+        invoke.resolve(JSObject().apply { put("running", ok) })
+    }
+
+    @Command
+    fun stopAutoScroll(invoke: Invoke) {
+        AutoScrollController.stop()
+        invoke.resolve(JSObject().apply { put("running", false) })
+    }
+
+    @Command
+    fun setAutoSkipAds(invoke: Invoke) {
+        val on = invoke.parseArgs(ToggleArgs::class.java).on
+        AdSkipper.setEnabled(activity, on)
+        invoke.resolve(JSObject().apply { put("enabled", on); put("skipped", AdSkipper.skippedCount.get()) })
+    }
+
+    @Command
+    fun trySkipAd(invoke: Invoke) {
+        val svc = PilotService.on ?: return invoke.reject("off")
+        val pkg = svc.rootInActiveWindow?.packageName?.toString().orEmpty()
+        val res = AdSkipper.trySkip(svc.rootInActiveWindow, pkg)
+        invoke.resolve(JSObject().apply { put("said", res ?: "No skippable ad visible.") })
+    }
+
+    @Command
+    fun mediaAction(invoke: Invoke) {
+        val action = invoke.parseArgs(ActionArgs::class.java).action
+        val (ok, said) = MediaBackVoice.dispatchMedia(activity, action)
+        invoke.resolve(JSObject().apply { put("ok", ok); put("said", said) })
+    }
+
+    @Command
+    fun windowAction(invoke: Invoke) {
+        val action = invoke.parseArgs(ActionArgs::class.java).action
+        val (ok, said) = SystemWindowHub.performWindowAction(action)
+        invoke.resolve(JSObject().apply { put("ok", ok); put("said", said) })
+    }
+
+    @Command
+    fun setTorch(invoke: Invoke) {
+        val (ok, said) = SystemWindowHub.setTorch(activity, null)
+        invoke.resolve(JSObject().apply { put("ok", ok); put("said", said); put("torchOn", SystemWindowHub.isTorchOn()) })
+    }
+
+    @Command
+    fun openSettingsPanel(invoke: Invoke) {
+        val panel = invoke.parseArgs(ActionArgs::class.java).action
+        val (ok, said) = SystemWindowHub.openPanel(activity, panel)
+        invoke.resolve(JSObject().apply { put("ok", ok); put("said", said) })
+    }
+
+    @Command
+    fun deviceState(invoke: Invoke) {
+        val s = SystemWindowHub.deviceState(activity)
+        invoke.resolve(
+            JSObject().apply {
+                put("batteryPercent", s.optInt("batteryPercent"))
+                put("charging", s.optBoolean("charging"))
+                put("wifi", s.optBoolean("wifi"))
+                put("connected", s.optBoolean("connected"))
+                put("volumePercent", s.optInt("volumePercent"))
+                put("torchOn", s.optBoolean("torchOn"))
+                put("freeStorageGb", s.optDouble("freeStorageGb"))
+            },
+        )
     }
 
     @Command
