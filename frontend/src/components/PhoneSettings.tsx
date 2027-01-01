@@ -2,14 +2,19 @@ import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 
 import { ArrowLeft, AudioLines, ChevronRight, CircleHelp, ExternalLink, Heart, KeyRound, MessageSquareText, Monitor, Palette, type LucideIcon } from 'lucide-react';
 import { cloudNames, errorText, openKeyPage } from '../lib/brain';
 import {
+  getBriefing,
   getDeviceState,
   getExtrasStatus,
+  getHeadlines,
   hideCursor,
+  listFacts,
   moveCursor,
   requestAssistantRole,
+  runMacro,
   setAutoScroll,
   setAutoSkipAds,
   setFloatingOrb,
+  setReelsPilot,
   stopAutoScroll,
   toggleShowNumbers,
   toggleTorch,
@@ -178,6 +183,13 @@ export function PhoneSettings(p: Props) {
             <Card>
               <Switch name="Auto-Skip Ads (opt-in)" now={extras?.autoSkipAds ? `On (${extras.adsSkipped ?? 0} skipped) — only Skip / Skip Ad in media apps` : 'Off — never taps install, buy or subscribe'} on={!!extras?.autoSkipAds} onFlip={(on) => void setAutoSkipAds(on).then(() => getExtrasStatus().then(setExtras))} />
               <Row name="Auto-Scroll" now={extras?.autoScrollRunning ? 'Running — tap to stop' : 'Off — tap to start scrolling down (touch pauses)'} onClick={() => void (extras?.autoScrollRunning ? stopAutoScroll() : setAutoScroll('down')).then(() => getExtrasStatus().then(setExtras))} />
+              <Row name="Reels / Shorts Pilot" now={extras?.reelsRunning ? 'Running — tap to stop' : 'Off — advances every 15s (stops on touch or leaving app)'} onClick={() => void setReelsPilot(!extras?.reelsRunning, 15).then(() => getExtrasStatus().then(setExtras))} />
+              <Row name="Focus Mode macro" now="Volume 15% and clean Home screen" onClick={() => void runMacro('builtin_focus').then(setExtrasNote)} />
+              <Row name="Cinema Mode macro" now="Auto-Skip Ads ON and Volume 75%" onClick={() => void runMacro('builtin_cinema').then((r) => (setExtrasNote(r), getExtrasStatus().then(setExtras)))} />
+              <Row name="Night Wind-Down macro" now="Flashlight OFF, Volume 10%, Home" onClick={() => void runMacro('builtin_night').then(setExtrasNote)} />
+              <Row name="Clean Desk macro" now="Stop scroll/reels, hide cursor, Home" onClick={() => void runMacro('builtin_clean').then((r) => (setExtrasNote(r), getExtrasStatus().then(setExtras)))} />
+              <Row name="Memory DB (SQLite WAL)" now="Secret-blocked local memory facts" onClick={() => void listFacts().then((f) => setExtrasNote(f.length ? `${f.length} saved fact${f.length === 1 ? '' : 's'}: ${f.slice(0, 3).map((x) => `${x.key}=${x.value}`).join(', ')}` : 'No saved memory facts yet.'))} />
+              <Row name="Briefing & Headlines" now="Live date/time context and top India headlines" onClick={() => void Promise.all([getBriefing(), getHeadlines()]).then(([b, h]) => setExtrasNote([b, ...h.slice(0, 3).map((t) => `• ${t}`)].filter(Boolean).join('\n') || 'Unable to load briefing.'))} />
               <Row name="Pointer cursor" now="Show or hide floating pointer cursor at center" onClick={() => void moveCursor(500, 500).then(() => setExtrasNote('Pointer cursor shown at center.'))} />
               <Row name="Hide pointer cursor" now="Remove pointer cursor overlay" onClick={() => void hideCursor().then(() => setExtrasNote('Pointer cursor hidden.'))} />
               <Row name="Flashlight" now={extras?.torchOn ? 'On — tap to turn off' : 'Off — tap to toggle'} onClick={() => void toggleTorch().then((r) => (setExtrasNote(r.said), getExtrasStatus().then(setExtras)))} />

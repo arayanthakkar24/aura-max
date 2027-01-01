@@ -8,9 +8,11 @@ export type AuraExtrasStatus = {
   pilotReady: boolean;
   mistakeRules?: number;
   autoScrollRunning?: boolean;
+  reelsRunning?: boolean;
   autoSkipAds?: boolean;
   adsSkipped?: number;
   torchOn?: boolean;
+  contactCount?: number;
 };
 
 export type DeviceState = {
@@ -112,3 +114,73 @@ export const openSettingsPanel = (action: 'wifi' | 'bluetooth' | 'display' | 'so
 
 export const getDeviceState = () =>
   onNativePhone() ? invoke<DeviceState>('plugin:auraextras|deviceState').catch(() => null) : Promise.resolve(null);
+
+export const openWhatsAppDraft = (target: string, text: string) =>
+  onNativePhone()
+    ? invoke<{ ok: boolean; said: string }>('plugin:auraextras|openWhatsAppDraft', { target, text }).then((r) => r.said, () => 'Unable to open WhatsApp draft.')
+    : Promise.resolve('Available in the Android app.');
+
+export const openSocialDraft = (target: string, text: string) =>
+  onNativePhone()
+    ? invoke<{ ok: boolean; said: string }>('plugin:auraextras|openSocialDraft', { target, text }).then((r) => r.said, () => 'Unable to open draft.')
+    : Promise.resolve('Available in the Android app.');
+
+export const saveContact = (alias: string, phone: string, name = alias) =>
+  onNativePhone()
+    ? invoke<{ ok: boolean; said: string }>('plugin:auraextras|saveContact', { alias, name, phone }).catch(() => ({ ok: false, said: 'Could not save contact.' }))
+    : Promise.resolve({ ok: false, said: 'Available in the Android app.' });
+
+export const listContacts = () =>
+  onNativePhone()
+    ? invoke<{ contacts: { alias: string; name: string; phone: string }[] }>('plugin:auraextras|listContacts').then((r) => r.contacts, () => [])
+    : Promise.resolve([]);
+
+export const openDialer = (target: string) =>
+  onNativePhone()
+    ? invoke<{ ok: boolean; said: string }>('plugin:auraextras|openDialer', { target, text: '' }).then((r) => r.said, () => 'Could not open Dialer.')
+    : Promise.resolve('Available in the Android app.');
+
+export const openSmsDraft = (target: string, text: string) =>
+  onNativePhone()
+    ? invoke<{ ok: boolean; said: string }>('plugin:auraextras|openSmsDraft', { target, text }).then((r) => r.said, () => 'Could not open SMS draft.')
+    : Promise.resolve('Available in the Android app.');
+
+export const setReelsPilot = (on: boolean, intervalSec = 15) =>
+  onNativePhone()
+    ? invoke<{ running: boolean }>('plugin:auraextras|setReelsPilot', { on, intervalSec }).catch(() => ({ running: false }))
+    : Promise.resolve({ running: false });
+
+export const listMacros = () =>
+  onNativePhone()
+    ? invoke<{ macros: { id: string; name: string; description: string; builtIn: boolean }[] }>('plugin:auraextras|listMacros').then((r) => r.macros, () => [])
+    : Promise.resolve([]);
+
+export const runMacro = (action: string) =>
+  onNativePhone()
+    ? invoke<{ ok: boolean; said: string }>('plugin:auraextras|runMacro', { action }).then((r) => r.said, () => 'Could not run macro.')
+    : Promise.resolve('Available in the Android app.');
+
+export const rememberFact = (category: string, key: string, value: string) =>
+  onNativePhone()
+    ? invoke<{ ok: boolean; said: string }>('plugin:auraextras|rememberFact', { category, key, value }).catch(() => ({ ok: false, said: 'Memory unavailable.' }))
+    : Promise.resolve({ ok: false, said: 'Available in the Android app.' });
+
+export const listFacts = () =>
+  onNativePhone()
+    ? invoke<{ facts: { category: string; key: string; value: string; updatedAt: number }[] }>('plugin:auraextras|listFacts').then((r) => r.facts, () => [])
+    : Promise.resolve([]);
+
+export const getBriefing = () =>
+  onNativePhone()
+    ? invoke<{ snapshot: string }>('plugin:auraextras|briefing').then((r) => r.snapshot, () => '')
+    : Promise.resolve('');
+
+export const getHeadlines = () =>
+  onNativePhone()
+    ? invoke<{ headlines: string[] }>('plugin:auraextras|headlines').then((r) => r.headlines, () => [])
+    : Promise.resolve([]);
+
+export const summarizeSharedText = (text: string) =>
+  onNativePhone()
+    ? invoke<{ summary: string }>('plugin:auraextras|summarizeText', { target: '', text }).then((r) => r.summary, () => '')
+    : Promise.resolve('');

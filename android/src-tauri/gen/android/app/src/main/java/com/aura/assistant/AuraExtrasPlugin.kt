@@ -63,7 +63,33 @@ class ActionArgs {
     var action: String = ""
 }
 
-/** Tauri bridge exposing kept Android features (A1/A2/A3) and Batch 1–2 phone control helpers. */
+@InvokeArg
+class ContactArgs {
+    var alias: String = ""
+    var name: String = ""
+    var phone: String = ""
+}
+
+@InvokeArg
+class DraftArgs {
+    var target: String = ""
+    var text: String = ""
+}
+
+@InvokeArg
+class MemoryArgs {
+    var category: String = "note"
+    var key: String = ""
+    var value: String = ""
+}
+
+@InvokeArg
+class ReelsArgs {
+    var on: Boolean = false
+    var intervalSec: Int = 15
+}
+
+/** Tauri bridge exposing kept Android features (A1/A2/A3) and Batch 1–3 phone control helpers. */
 @TauriPlugin
 class AuraExtrasPlugin(private val activity: Activity) : Plugin(activity) {
     private val work = Executors.newSingleThreadExecutor()
@@ -77,9 +103,11 @@ class AuraExtrasPlugin(private val activity: Activity) : Plugin(activity) {
             put("pilotReady", PilotService.on != null)
             put("mistakeRules", MistakeRuleEngine.ruleCount(activity))
             put("autoScrollRunning", AutoScrollController.isRunning())
+            put("reelsRunning", ReelsAutoPilot.isRunning())
             put("autoSkipAds", AdSkipper.isEnabled(activity))
             put("adsSkipped", AdSkipper.skippedCount.get())
             put("torchOn", SystemWindowHub.isTorchOn())
+            put("contactCount", ImportantContacts.list(activity).size)
         },
     )
 
@@ -235,6 +263,126 @@ class AuraExtrasPlugin(private val activity: Activity) : Plugin(activity) {
                 put("freeStorageGb", s.optDouble("freeStorageGb"))
             },
         )
+    }
+
+    @Command
+    fun openWhatsAppDraft(invoke: Invoke) {
+        val a = invoke.parseArgs(DraftArgs::class.java)
+        val phone = ImportantContacts.find(activity, a.target)?.phone ?: a.target
+        val (ok, said) = SocialChatHelper.openWhatsAppDraft(activity, phone, a.text)
+        invoke.resolve(JSObject().apply { put("ok", ok); put("said", said) })
+    }
+
+    @Command
+    fun openSocialDraft(invoke: Invoke) {
+        val a = invoke.parseArgs(DraftArgs::class.java)
+        val (ok, said) = SocialChatHelper.openShareDraft(activity, a.target, a.text)
+        invoke.resolve(JSObject().apply { put("ok", ok); put("said", said) })
+    }
+
+    @Command
+    fun saveContact(invoke: Invoke) {
+        val a = invoke.parseArgs(ContactArgs::class.java)
+        val (ok, said) = ImportantContacts.save(activity, a.alias, a.name, a.phone)
+        invoke.resolve(JSObject().apply { put("ok", ok); put("said", said) })
+    }
+
+    @Command
+    fun listContacts(invoke: Invoke) {
+        val arr = JSArray()
+        for (c in ImportantContacts.list(activity)) {
+            arr.put(JSObject().put("alias", c.alias).put("name", c.name).put("phone", c.phone))
+        }
+        invoke.resolve(JSObject().apply { put("contacts", arr) })
+    }
+
+    @Command
+    fun deleteContact(invoke: Invoke) {
+        val a = invoke.parseArgs(ContactArgs::class.java)
+        invoke.resolve(JSObject().apply { put("ok", ImportantContacts.remove(activity, a.alias)) })
+    }
+
+    @Command
+    fun openDialer(invoke: Invoke) {
+        val a = invoke.parseArgs(DraftArgs::class.java)
+        val (ok, said) = ImportantContacts.openDialer(activity, a.target)
+        invoke.resolve(JSObject().apply { put("ok", ok); put("said", said) })
+    }
+
+    @Command
+    fun openSmsDraft(invoke: Invoke) {
+        val a = invoke.parseArgs(DraftArgs::class.java)
+        val (ok, said) = ImportantContacts.openSmsDraft(activity, a.target, a.text)
+        invoke.resolve(JSObject().apply { put("ok", ok); put("said", said) })
+    }
+
+    @Command
+    fun setReelsPilot(invoke: Invoke) {
+        val a = invoke.parseArgs(ReelsArgs::class.java)
+        if (!a.on) {
+            ReelsAutoPilot.stop()
+            return invoke.resolve(JSObject().apply { put("running", false) })
+        }
+        val svc = PilotService.on ?: return invoke.reject("off")
+        val ok = svc.startReelsPilot(a.intervalSec)
+        invoke.resolve(JSObject().apply { put("running", ok) })
+    }
+
+    @Command
+    fun listMacros(invoke: Invoke) {
+        val arr = JSArray()
+        for (m in MacroHub.listAll(activity)) {
+            arr.put(JSObject().put("id", m.id).put("name", m.name).put("description", m.description).put("builtIn", m.builtIn))
+        }
+        invoke.resolve(JSObject().apply { put("macros", arr) })
+    }
+
+    @Command
+    fun runMacro(invoke: Invoke) {
+        val id = invoke.parseArgs(ActionArgs::class.java).action
+        val (ok, said) = MacroHub.run(activity, id)
+        invoke.resolve(JSObject().apply { put("ok", ok); put("said", said) })
+    }
+
+    @Command
+    fun rememberFact(invoke: Invoke) {
+        val a = invoke.parseArgs(MemoryArgs::class.java)
+        val (ok, said) = AuraMemoryDb.get(activity).remember(a.category, a.key, a.value)
+        invoke.resolve(JSObject().apply { put("ok", ok); put("said", said) })
+    }
+
+    @Command
+    fun listFacts(invoke: Invoke) {
+        invoke.resolve(JSObject().apply { put("facts", AuraMemoryDb.get(activity).listFacts(30)) })
+    }
+
+    @Command
+    fun forgetFact(invoke: Invoke) {
+        val key = invoke.parseArgs(MemoryArgs::class.java).key
+        invoke.resolve(JSObject().apply { put("ok", AuraMemoryDb.get(activity).forget(key)) })
+    }
+
+    @Command
+    fun recentActivity(invoke: Invoke) {
+        invoke.resolve(JSObject().apply { put("items", AuraMemoryDb.get(activity).recentActivity(20)) })
+    }
+
+    @Command
+    fun briefing(invoke: Invoke) {
+        invoke.resolve(JSObject().apply { put("snapshot", BriefingContext.snapshot()) })
+    }
+
+    @Command
+    fun headlines(invoke: Invoke) {
+        work.execute {
+            invoke.resolve(JSObject().apply { put("headlines", BriefingContext.fetchHeadlines(5)) })
+        }
+    }
+
+    @Command
+    fun summarizeText(invoke: Invoke) {
+        val text = invoke.parseArgs(DraftArgs::class.java).text
+        invoke.resolve(JSObject().apply { put("summary", BriefingContext.summarizeText(text)) })
     }
 
     @Command

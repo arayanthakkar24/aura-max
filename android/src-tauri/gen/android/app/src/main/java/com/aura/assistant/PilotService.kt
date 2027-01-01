@@ -148,6 +148,24 @@ class PilotService : AccessibilityService() {
 
     fun stopAutoScroll() = AutoScrollController.stop()
 
+    /** D8: Start opt-in Reels / Shorts Auto-Pilot (stops on touch, Volume Down, or leaving app). */
+    fun startReelsPilot(intervalSec: Int = ReelsAutoPilot.getIntervalSec(this)): Boolean =
+        ReelsAutoPilot.start(
+            context = this,
+            intervalSec = intervalSec,
+            swipeNext = {
+                val w = resources.displayMetrics.widthPixels.toFloat()
+                val h = resources.displayMetrics.heightPixels.toFloat()
+                gesture(AutoScrollController.buildSwipePath("down", w, h), 380L)
+            },
+            canContinue = {
+                val pkg = rootInActiveWindow?.packageName?.toString().orEmpty()
+                ReelsAutoPilot.isReelApp(pkg) && !PilotRules.blocked(pkg, appName(pkg))
+            },
+        )
+
+    fun stopReelsPilot() = ReelsAutoPilot.stop()
+
     fun toggleShowNumbers(): Boolean {
         if (numbersVisible) { hideNumbers(); return false }
         showNumbers()
@@ -249,6 +267,7 @@ class PilotService : AccessibilityService() {
     override fun onUnbind(intent: Intent?): Boolean {
         on = null
         AutoScrollController.stop()
+        ReelsAutoPilot.stop()
         hideCursor()
         hideNumbers()
         halt("Pilot was switched off.")
@@ -256,6 +275,7 @@ class PilotService : AccessibilityService() {
     }
     override fun onInterrupt() {
         AutoScrollController.stop()
+        ReelsAutoPilot.stop()
         halt("Android stopped me.")
     }
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
@@ -279,6 +299,7 @@ class PilotService : AccessibilityService() {
 
     fun halt(why: String) {
         AutoScrollController.stop()
+        ReelsAutoPilot.stop()
         if (!running) return
         stopped = why
         answers.offer(false)
