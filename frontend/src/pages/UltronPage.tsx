@@ -320,11 +320,10 @@ export function UltronPage() {
       void setFloatingOrb(false);
       return;
     }
+    // Single floating orb rule (Bug 1.4): PilotService renders the ONE floating orb while Pilot is active.
+    void setFloatingOrb(false);
     void pilotState().then((st) => {
       setPilotCard(st);
-      if (st === 'ready') {
-        void setFloatingOrb(true, ACCENTS[settingsRef.current.accent].c, settingsRef.current.orb);
-      }
     });
   };
   const togglePilot = () =>

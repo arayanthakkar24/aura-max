@@ -99,10 +99,12 @@ class CommandPlugin(private val activity: Activity) : Plugin(activity) {
         }
     }
 
-    /** What Ultron says, or null when this phone can't: the sentence then goes to the AI. */
+    /** Direct volume and brightness commands (Bug 1.3): never opens Settings app automatically. */
     private fun act(a: CommandArgs): String? = when (a.action) {
         "open" -> open(a.text)
         "settings" -> PAGES[a.text]?.let { go(Intent(it)); "Opening settings." }
+        "brightness" -> setBrightness(a.number)
+        "brightness_step" -> stepBrightness(a.number > 0)
         "alarm" -> if (a.hour !in 0..23 || a.minute !in 0..59) null else {
             go(Intent(AlarmClock.ACTION_SET_ALARM).putExtra(AlarmClock.EXTRA_HOUR, a.hour).putExtra(AlarmClock.EXTRA_MINUTES, a.minute)
                 .putExtra(AlarmClock.EXTRA_MESSAGE, a.text.take(60)).putExtra(AlarmClock.EXTRA_SKIP_UI, true))
@@ -171,6 +173,30 @@ class CommandPlugin(private val activity: Activity) : Plugin(activity) {
         val most = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
         audio.setStreamVolume(AudioManager.STREAM_MUSIC, (percent * most / 100.0).roundToInt().coerceAtLeast(if (percent > 0) 1 else 0), AudioManager.FLAG_SHOW_UI)
         return if (percent == 0) "Muted." else "Volume $percent percent."
+    }
+
+    /** Changes screen brightness directly via Android APIs without opening the Settings app. */
+    private fun setBrightness(percent: Int): String {
+        val pct = percent.coerceIn(1, 100)
+        val systemVal = (pct * 255 / 100.0).roundToInt().coerceIn(5, 255)
+        if (Settings.System.canWrite(activity)) {
+            runCatching {
+                Settings.System.putInt(activity.contentResolver, Settings.System.SCREEN_BRIGHTNESS_MODE, Settings.System.SCREEN_BRIGHTNESS_MODE_MANUAL)
+                Settings.System.putInt(activity.contentResolver, Settings.System.SCREEN_BRIGHTNESS, systemVal)
+            }.onSuccess { return "Brightness set to $pct percent." }
+        }
+        // Fallback: immediately apply to Aura's own window so brightness visibly changes without opening Settings.
+        activity.runOnUiThread {
+            val lp = activity.window.attributes
+            lp.screenBrightness = (pct / 100f).coerceIn(0.05f, 1f)
+            activity.window.attributes = lp
+        }
+        return "Screen brightness adjusted to $pct percent."
+    }
+
+    private fun stepBrightness(up: Boolean): String {
+        val cur = runCatching { Settings.System.getInt(activity.contentResolver, Settings.System.SCREEN_BRIGHTNESS) * 100 / 255 }.getOrDefault(50)
+        return setBrightness((cur + if (up) 20 else -20).coerceIn(10, 100))
     }
 
     private fun torch(on: Boolean): String {

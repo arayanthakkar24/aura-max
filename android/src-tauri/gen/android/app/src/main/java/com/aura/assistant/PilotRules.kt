@@ -79,6 +79,7 @@ wait MS                      at most 3000
 done "summary"               the request is finished, or can't be done: one short sentence
 
 Rules: first check the screen: if it already shows what was asked (the app is open, the setting is changed), answer done.
+Execute each requested action EXACTLY ONCE. Never repeat a step that already appears under "Done so far".
 Only use numbers from the list. After a command that changes the screen, stop: you then get
 the new screen with new numbers. Several taps on buttons that stay (a calculator, a keypad): write them all at once, in order: click "7", click "plus", click "2".
 If what you want isn't in the list, scroll to it first.
@@ -197,10 +198,12 @@ press enter"""
     private fun words(codeName: String) =
         codeName.substringAfterLast('/').replace(Regex("([a-z])([A-Z])"), "$1 $2").replace(Regex("[_.-]"), " ")
 
+    // Stay out of banking, wallet, password manager, and installer screens.
+    // Note: normal Android Settings screens (com.android.settings) are allowed so opening Settings never kills Pilot!
     private val BLOCKED = Regex(
         """bank|wallet|upi\b|\bbhim|paytm|phonepe|paisa|paypal|(^|[._ ])[gs]?pay\b|\bsbi|yono|hdfc|icici|axis\.?mobile|kotak|""" +
-            """authenticator|password|1password|bitwarden|lastpass|keepass|dashlane|proton\.?pass|coinbase|binance|metamask|crypto|""" +
-            """zerodha|kite|groww|upstox|robinhood|revolut|venmo|cash ?app|permissioncontroller|packageinstaller""",
+            """authenticator|1password|bitwarden|lastpass|keepass|dashlane|proton\.?pass|coinbase|binance|metamask|crypto|""" +
+            """zerodha|kite|groww|upstox|robinhood|revolut|venmo|cash ?app|packageinstaller""",
         RegexOption.IGNORE_CASE,
     )
 

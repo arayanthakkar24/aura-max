@@ -263,29 +263,40 @@ class PilotService : AccessibilityService() {
     override fun onServiceConnected() {
         on = this
         MistakeRuleEngine.init(this)
+        android.util.Log.i("AuraPilot", "Service connected")
     }
     override fun onUnbind(intent: Intent?): Boolean {
+        android.util.Log.w("AuraPilot", "Service unbound by Android")
         on = null
         AutoScrollController.stop()
         ReelsAutoPilot.stop()
         hideCursor()
         hideNumbers()
+        hide()
+        confirmTts?.shutdown()
+        confirmTts = null
         halt("Pilot was switched off.")
         return super.onUnbind(intent)
     }
     override fun onInterrupt() {
+        android.util.Log.w("AuraPilot", "Service interrupted by Android")
         AutoScrollController.stop()
         ReelsAutoPilot.stop()
         halt("Android stopped me.")
     }
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
-        lastEvent = SystemClock.uptimeMillis()
-        val evtPkg = event?.packageName?.toString().orEmpty()
-        if (event?.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED && evtPkg != packageName) openedPage = lastEvent
-        if (event?.eventType == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED && AdSkipper.isEnabled(this) && AdSkipper.isMediaApp(evtPkg)) {
-            AdSkipper.trySkip(rootInActiveWindow, evtPkg)
+        // Bug 1.1: Never let an uncaught exception escape AccessibilityService — Android flips the toggle OFF.
+        runCatching {
+            lastEvent = SystemClock.uptimeMillis()
+            val evtPkg = event?.packageName?.toString().orEmpty()
+            if (event?.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED && evtPkg != packageName) openedPage = lastEvent
+            if (event?.eventType == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED && AdSkipper.isEnabled(this) && AdSkipper.isMediaApp(evtPkg)) {
+                AdSkipper.trySkip(rootInActiveWindow, evtPkg)
+            }
+            if (learning && event != null) AccessibilityEvent.obtain(event).let { e -> hand.post { if (learning) watch(e) } } // Android reuses the event
+        }.onFailure { err ->
+            android.util.Log.e("AuraPilot", "onAccessibilityEvent error", err)
         }
-        if (learning && event != null) AccessibilityEvent.obtain(event).let { e -> hand.post { if (learning) watch(e) } } // Android reuses the event
     }
 
     override fun onKeyEvent(event: KeyEvent): Boolean {
@@ -309,10 +320,29 @@ class PilotService : AccessibilityService() {
 
     private fun hangUp() = calls.toList().forEach { c -> Thread { c.disconnect() }.start() }
 
-    /** Does the request, off the main thread. Returns what to tell the user. */
+    @Volatile private var lastRequest = ""
+    @Volatile private var lastRequestAt = 0L
+
+    /** Does the request, off the main thread. Deduplicates accidental double-triggers within 4s (Bug 1.2). */
     fun fly(request: String, routes: List<PilotRoute>): String {
+        val normReq = request.trim().lowercase()
+        val now = SystemClock.elapsedRealtime()
+        if (normReq == lastRequest && now - lastRequestAt in 0L..4_000L) {
+            android.util.Log.w("AuraPilot", "Skipped duplicate command within 4s: $normReq")
+            return "Already handling that command."
+        }
         if (!claim()) return "I'm already driving. Press STOP first."
-        val said = try { drive(request, routes.toMutableList()) } catch (e: Stopped) { e.message!! } catch (_: Exception) { "Pilot hit a problem, so I stopped." }
+        lastRequest = normReq
+        lastRequestAt = now
+        val said = try {
+            drive(request, routes.toMutableList())
+        } catch (e: Stopped) {
+            android.util.Log.w("AuraPilot", "Stopped: ${e.message}")
+            e.message!!
+        } catch (e: Exception) {
+            android.util.Log.e("AuraPilot", "fly error", e)
+            "Pilot hit a problem, so I stopped."
+        }
         return finish(said)
     }
 
@@ -321,13 +351,14 @@ class PilotService : AccessibilityService() {
         if (running) return false
         running = true
         stopped = ""
+        FloatingOrbService.stop(this) // Bug 1.4: ensure only ONE floating orb while Pilot is active
         true
     }
 
     private fun finish(said: String): String {
         running = false
         show(said, null)
-        main.postDelayed({ if (!running) hide() }, 8000)
+        main.postDelayed({ if (!running) hide() }, 3500)
         return said
     }
 
@@ -788,12 +819,13 @@ class PilotService : AccessibilityService() {
                     break
                 }
                 if (step.cmd == "open" && did.any { it.startsWith("${line.trim()} -> $NO_APP") }) return "There is no app called ${step.text} on this phone."
-                // The same step on the same screen, three times: it isn't working.
+                // Bug 1.2: Never repeat an identical command on the same screen 3-4 times.
+                val stepKey = line.trim() + "|" + screen.pkg + "|" + screen.items.size
                 same = if (line.trim() + screen.text == last) same + 1 else 1
                 last = line.trim() + screen.text
-                if (same >= 3 && step.cmd == "open" && screen.pkg != packageName) return "${appName(screen.pkg)} is open, but I couldn't work out the next step, so I stopped."
-                if (same >= 3 && did.last().endsWith(OPEN_ALREADY)) return "${step.text} is open. Tell me if there's more to do."
-                if (same >= 3) return "I tried ${line.trim().take(40)} three times and nothing changed, so I stopped."
+                if (same >= 2 && step.cmd == "open" && screen.pkg != packageName) return "${appName(screen.pkg)} is open."
+                if (same >= 2 && did.lastOrNull()?.endsWith(OPEN_ALREADY) == true) return "${step.text} is open."
+                if (same >= 2) return "I already ran ${line.trim().take(40)} once and stopped so it doesn't repeat."
                 show("Step: ${line.trim().take(48)}", listOf("STOP"))
                 val beforeEpoch = ScreenReliability.makeEpoch(screen.pkg, active() ?: -1, screen.items.map { it.label })
                 val targetItem = if (step.cmd == "click") {
@@ -804,17 +836,8 @@ class PilotService : AccessibilityService() {
                 if (targetItem != null) {
                     MistakeRuleEngine.recordAction(targetItem.pkg, request, targetItem.label, codeName(targetItem.node), beforeEpoch.fingerprint)
                 }
-                var result = act(step, screen)
+                val result = act(step, screen)
                 settle()
-                // Retry once only on non-sensitive failed steps (never silently retry send/call/pay/delete/post)
-                val safeToRetry = step.cmd in setOf("scroll", "press", "open") ||
-                    (step.cmd == "click" && targetItem != null && !SafetyGuard.isSensitiveTarget(targetItem.label))
-                if (safeToRetry && (result.contains("didn't work") || result.contains("failed"))) {
-                    show("Retrying: ${line.trim().take(40)}", listOf("STOP"))
-                    SystemClock.sleep(500)
-                    result = act(step, screen)
-                    settle()
-                }
                 val after = read()
                 val afterEpoch = ScreenReliability.makeEpoch(after.pkg, active() ?: -1, after.items.map { it.label })
                 val outcome = ScreenReliability.verifyOutcome(beforeEpoch, afterEpoch)
@@ -823,6 +846,7 @@ class PilotService : AccessibilityService() {
                 }
                 val statusTag = if (!outcome.changed && step.cmd == "click") " (screen unchanged)" else ""
                 did.add("${line.trim().take(120)} -> $result$statusTag")
+                android.util.Log.i("AuraPilot", "STEP=$stepKey result=$result changed=${outcome.changed}")
                 acted = true
                 if (step.cmd == "type" || step.cmd == "wait") continue
                 // A keypad keeps its buttons, so the AI's next tap still means the same one. Else: new screen, new numbers.
@@ -1183,16 +1207,64 @@ class PilotService : AccessibilityService() {
         return said ?: throw Stopped(PilotRules.silent(refused))
     }
 
+    @Volatile private var confirmTts: android.speech.tts.TextToSpeech? = null
+    @Volatile private var confirmTtsReady = false
+
+    private fun ensureConfirmTts() {
+        if (confirmTts != null) return
+        main.post {
+            if (confirmTts != null) return@post
+            confirmTts = android.speech.tts.TextToSpeech(this) { status ->
+                confirmTtsReady = status == android.speech.tts.TextToSpeech.SUCCESS
+                if (confirmTtsReady) {
+                    confirmTts?.setAudioAttributes(
+                        android.media.AudioAttributes.Builder()
+                            .setUsage(android.media.AudioAttributes.USAGE_ASSISTANT)
+                            .setContentType(android.media.AudioAttributes.CONTENT_TYPE_SPEECH)
+                            .build(),
+                    )
+                }
+            }
+        }
+    }
+
+    /** Speaks the confirmation prompt and blocks until finished + 250ms tail so mic ignores Aura's own voice. */
+    private fun speakPromptAndWait(text: String) {
+        ensureConfirmTts()
+        val deadline = SystemClock.elapsedRealtime() + 1_800L
+        while (!confirmTtsReady && SystemClock.elapsedRealtime() < deadline) SystemClock.sleep(50)
+        val tts = confirmTts ?: return
+        if (!confirmTtsReady) return
+        val done = CountDownLatch(1)
+        val uttId = "aura_confirm_${SystemClock.uptimeMillis()}"
+        tts.setOnUtteranceProgressListener(object : android.speech.tts.UtteranceProgressListener() {
+            override fun onStart(id: String?) {}
+            override fun onDone(id: String?) { if (id == uttId) done.countDown() }
+            @Deprecated("Deprecated in Java")
+            override fun onError(id: String?) { if (id == uttId) done.countDown() }
+            override fun onStop(id: String?, interrupted: Boolean) { if (id == uttId) done.countDown() }
+        })
+        main.post { tts.speak(text, android.speech.tts.TextToSpeech.QUEUE_FLUSH, null, uttId) }
+        done.await(7, TimeUnit.SECONDS)
+        // Acoustic tail guard: let speaker echo decay before opening the microphone.
+        SystemClock.sleep(280)
+    }
+
     /**
-     * Ask yes/no by voice (with tap buttons as backup) before send, pay, delete, or post.
+     * Bug 1.5: Speaks the question aloud FIRST, waits for playback end + echo tail,
+     * THEN opens the mic so Aura never hears its own voice.
      * - "stop" / "ruko" / "રોકો" halts Pilot immediately.
-     * - Unclear answer or silence (20s timeout) means NO (fail closed).
+     * - Unclear answer or silence (15s timeout) means NO (fail closed).
+     * - Buttons remain as backup.
      */
     private fun yes(question: String): Boolean {
-        show("$question (say Yes, No, or Stop)", listOf("No", "Yes", "STOP"))
+        val spoken = "$question Say yes, no, or stop."
+        show(spoken, listOf("No", "Yes", "STOP"))
+        speakPromptAndWait(spoken)
+        check()
         val stopListen = startVoiceConfirmListener()
         val ok = try {
-            answers.poll(20, TimeUnit.SECONDS) == true
+            answers.poll(15, TimeUnit.SECONDS) == true
         } finally {
             stopListen()
         }
@@ -1212,6 +1284,7 @@ class PilotService : AccessibilityService() {
                     override fun onResults(results: Bundle?) {
                         if (closed) return
                         val heard = results?.getStringArrayList(android.speech.SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
+                        android.util.Log.i("AuraPilot", "CONFIRM_HEARD=$heard")
                         show("Heard: \"$heard\"", listOf("No", "Yes", "STOP"))
                         when (PilotRules.parseVoiceConfirm(heard)) {
                             "stop" -> { halt("You said stop, so I stopped."); answers.offer(false) }
@@ -1220,6 +1293,7 @@ class PilotService : AccessibilityService() {
                         }
                     }
                     override fun onError(error: Int) {
+                        android.util.Log.w("AuraPilot", "CONFIRM_ERR=$error")
                         if (!closed) answers.offer(false)
                     }
                     override fun onReadyForSpeech(params: Bundle?) {}
@@ -1231,6 +1305,7 @@ class PilotService : AccessibilityService() {
                         if (closed) return
                         val p = partialResults?.getStringArrayList(android.speech.SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
                         if (PilotRules.parseVoiceConfirm(p) == "stop") {
+                            android.util.Log.i("AuraPilot", "CONFIRM_PARTIAL_STOP=$p")
                             halt("You said stop, so I stopped.")
                             answers.offer(false)
                         }
@@ -1240,11 +1315,12 @@ class PilotService : AccessibilityService() {
                 r.startListening(
                     Intent(android.speech.RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
                         putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE_MODEL, android.speech.RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                        putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE, java.util.Locale.getDefault().toLanguageTag())
                         putExtra(android.speech.RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
                     },
                 )
-            } catch (_: Exception) {
-                // Mic unavailable — tap buttons remain active as backup
+            } catch (e: Exception) {
+                android.util.Log.e("AuraPilot", "Voice confirm mic error", e)
             }
         }
         return {
@@ -1267,6 +1343,8 @@ class PilotService : AccessibilityService() {
         },
     ) {
         main.post {
+            // Bug 1.4: guarantee only ONE floating orb ever exists on screen.
+            FloatingOrbService.stop(this)
             if (BuildConfig.DEBUG) android.util.Log.d("AuraPilot", "ORB $text")
             val d = resources.displayMetrics.density
             fun px(v: Int) = (v * d).toInt()
