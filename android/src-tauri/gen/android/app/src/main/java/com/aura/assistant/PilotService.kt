@@ -263,6 +263,7 @@ class PilotService : AccessibilityService() {
     override fun onServiceConnected() {
         on = this
         MistakeRuleEngine.init(this)
+        ensureConfirmTts() // warm up TTS early so voice confirmation starts speaking with zero delay
         android.util.Log.i("AuraPilot", "Service connected")
     }
     override fun onUnbind(intent: Intent?): Boolean {
@@ -1246,16 +1247,14 @@ class PilotService : AccessibilityService() {
         })
         main.post { tts.speak(text, android.speech.tts.TextToSpeech.QUEUE_FLUSH, null, uttId) }
         done.await(7, TimeUnit.SECONDS)
-        // Acoustic tail guard: let speaker echo decay before opening the microphone.
-        SystemClock.sleep(280)
+        // Short acoustic tail guard: avoid picking up Aura's own voice without missing a quick "yes".
+        SystemClock.sleep(120)
     }
 
     /**
-     * Bug 1.5: Speaks the question aloud FIRST, waits for playback end + echo tail,
-     * THEN opens the mic so Aura never hears its own voice.
-     * - "stop" / "ruko" / "રોકો" halts Pilot immediately.
-     * - Unclear answer or silence (15s timeout) means NO (fail closed).
-     * - Buttons remain as backup.
+     * Speaks the question aloud FIRST, waits for playback end + 120ms echo tail,
+     * THEN opens the mic immediately so quick "yes" answers are not missed.
+     * Checks ALL final and partial ASR hypotheses; unclear or silence = NO (fail closed).
      */
     private fun yes(question: String): Boolean {
         val spoken = "$question Say yes, no, or stop."
@@ -1275,6 +1274,20 @@ class PilotService : AccessibilityService() {
     private fun startVoiceConfirmListener(): () -> Unit {
         var recognizer: android.speech.SpeechRecognizer? = null
         var closed = false
+        val answered = java.util.concurrent.atomic.AtomicBoolean(false)
+        val lastPartialDecision = java.util.concurrent.atomic.AtomicReference("no")
+        val lastPartialText = java.util.concurrent.atomic.AtomicReference("")
+
+        fun settle(decision: String, heardLabel: String) {
+            if (closed || !answered.compareAndSet(false, true)) return
+            android.util.Log.i("AuraPilot", "CONFIRM_DECISION=$decision heard=$heardLabel")
+            when (decision) {
+                "stop" -> { halt("You said stop, so I stopped."); answers.offer(false) }
+                "yes" -> answers.offer(true)
+                else -> answers.offer(false)
+            }
+        }
+
         main.post {
             if (closed || !android.speech.SpeechRecognizer.isRecognitionAvailable(this)) return@post
             try {
@@ -1283,31 +1296,46 @@ class PilotService : AccessibilityService() {
                 r.setRecognitionListener(object : android.speech.RecognitionListener {
                     override fun onResults(results: Bundle?) {
                         if (closed) return
-                        val heard = results?.getStringArrayList(android.speech.SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
-                        android.util.Log.i("AuraPilot", "CONFIRM_HEARD=$heard")
-                        show("Heard: \"$heard\"", listOf("No", "Yes", "STOP"))
-                        when (PilotRules.parseVoiceConfirm(heard)) {
-                            "stop" -> { halt("You said stop, so I stopped."); answers.offer(false) }
-                            "yes" -> answers.offer(true)
-                            else -> answers.offer(false)
-                        }
+                        val all = results?.getStringArrayList(android.speech.SpeechRecognizer.RESULTS_RECOGNITION).orEmpty()
+                        android.util.Log.i("AuraPilot", "CONFIRM_FINAL=$all")
+                        val pt = lastPartialText.get()
+                        val decision = PilotRules.parseVoiceConfirmList(
+                            if (all.isNotEmpty()) all else listOfNotNull(pt.takeIf { it.isNotBlank() }),
+                        )
+                        val display = all.firstOrNull().orEmpty().ifBlank { pt }
+                        if (display.isNotBlank()) show("Heard: \"$display\"", listOf("No", "Yes", "STOP"))
+                        settle(decision, display)
                     }
                     override fun onError(error: Int) {
-                        android.util.Log.w("AuraPilot", "CONFIRM_ERR=$error")
-                        if (!closed) answers.offer(false)
+                        val pd = lastPartialDecision.get()
+                        val pt = lastPartialText.get()
+                        android.util.Log.w("AuraPilot", "CONFIRM_ERR=$error partialDecision=$pd partial=$pt")
+                        if (closed) return
+                        // If a clear standalone "yes" or "stop" already arrived in partial results before timeout/no-match, honor it.
+                        if ((error == android.speech.SpeechRecognizer.ERROR_NO_MATCH || error == android.speech.SpeechRecognizer.ERROR_SPEECH_TIMEOUT) && pd != "no") {
+                            settle(pd, pt)
+                        } else {
+                            settle("no", "error:$error")
+                        }
                     }
-                    override fun onReadyForSpeech(params: Bundle?) {}
+                    override fun onReadyForSpeech(params: Bundle?) {
+                        android.util.Log.i("AuraPilot", "CONFIRM_MIC_READY")
+                    }
                     override fun onBeginningOfSpeech() {}
                     override fun onRmsChanged(rmsdB: Float) {}
                     override fun onBufferReceived(buffer: ByteArray?) {}
                     override fun onEndOfSpeech() {}
                     override fun onPartialResults(partialResults: Bundle?) {
                         if (closed) return
-                        val p = partialResults?.getStringArrayList(android.speech.SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
-                        if (PilotRules.parseVoiceConfirm(p) == "stop") {
-                            android.util.Log.i("AuraPilot", "CONFIRM_PARTIAL_STOP=$p")
-                            halt("You said stop, so I stopped.")
-                            answers.offer(false)
+                        val all = partialResults?.getStringArrayList(android.speech.SpeechRecognizer.RESULTS_RECOGNITION).orEmpty()
+                        if (all.isEmpty()) return
+                        android.util.Log.i("AuraPilot", "CONFIRM_PARTIAL=$all")
+                        val decision = PilotRules.parseVoiceConfirmList(all)
+                        val text = all.firstOrNull().orEmpty()
+                        lastPartialText.set(text)
+                        lastPartialDecision.set(decision)
+                        if (decision == "stop") {
+                            settle("stop", text)
                         }
                     }
                     override fun onEvent(eventType: Int, params: Bundle?) {}
@@ -1317,6 +1345,7 @@ class PilotService : AccessibilityService() {
                         putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE_MODEL, android.speech.RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
                         putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE, java.util.Locale.getDefault().toLanguageTag())
                         putExtra(android.speech.RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+                        putExtra(android.speech.RecognizerIntent.EXTRA_MAX_RESULTS, 5)
                     },
                 )
             } catch (e: Exception) {

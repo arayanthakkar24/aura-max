@@ -228,22 +228,40 @@ press enter"""
         """(?<![\p{L}\p{M}\p{N}])(stop|cancel|ruko|bas|band karo|halt|abort|रोको|रुको|बस|बंद करो|રોકો|બસ|થોભો|બંધ કરો)(?![\p{L}\p{M}\p{N}])""",
         RegexOption.IGNORE_CASE,
     )
+    private val VOICE_NO = Regex(
+        """(?<![\p{L}\p{M}\p{N}])(no|nope|nah|never|not|don't|dont|nahi|nahin|na|mat|नहीं|नही|ना|मत|ના|નહીં|નહિ)(?![\p{L}\p{M}\p{N}])""",
+        RegexOption.IGNORE_CASE,
+    )
     private val VOICE_YES = Regex(
-        """^\s*(?:yes|yeah|yep|sure|confirm|go ahead|do it|send it|delete it|pay|ok|okay|haan|ha|han|kar do|bhej do|हां|हाँ|हा|कर दो|भेज दो|હા|કરો|હા કરો)(?:\s+(?:please|aura|ora|kar do|send|confirm))?\s*[.!?]*\s*$""",
+        """^\s*(?:yes|yeah|yep|yup|sure|confirm|go ahead|do it|send it|delete it|pay|ok|okay|haan|ha|han|ji|haan ji|ha ji|han ji|yes ji|yes please|yes sure|हां|हाँ|हा|जी|हां जी|हाँ जी|हा जी|कर दो|भेज दो|હા|જી|હા જી|કરો|હા કરો)(?:\s+(?:please|aura|ora|ji|kar do|send|confirm|do it))?\s*[.!?।]*\s*$""",
         RegexOption.IGNORE_CASE,
     )
 
     /**
      * Strict fail-closed voice confirmation parser for send/pay/delete/post actions:
      * - "stop" / "ruko" / "રોકો" always halts immediately ("stop")
-     * - Clear explicit yes returns "yes"
-     * - Anything else ("no", "nahi", unclear phrase, silence) returns "no"
+     * - Any negation ("no", "nahi", "ના", etc.) returns "no"
+     * - Clear explicit yes (yes, yeah, haan, हाँ, जी, હા, ...) returns "yes"
+     * - Anything else (unclear phrase or silence) returns "no"
      */
     fun parseVoiceConfirm(heard: String): String {
         val t = heard.trim()
         if (t.isEmpty()) return "no"
         if (VOICE_STOP.containsMatchIn(t)) return "stop"
+        if (VOICE_NO.containsMatchIn(t)) return "no"
         if (VOICE_YES.matches(t)) return "yes"
         return "no"
+    }
+
+    /** Evaluates all ASR hypotheses (final or partial): stop wins, explicit no blocks yes, else clear yes. */
+    fun parseVoiceConfirmList(candidates: List<String>): String {
+        var sawYes = false
+        for (c in candidates) {
+            when (parseVoiceConfirm(c)) {
+                "stop" -> return "stop"
+                "yes" -> sawYes = true
+            }
+        }
+        return if (sawYes) "yes" else "no"
     }
 }

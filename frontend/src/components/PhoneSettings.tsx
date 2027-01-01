@@ -1,32 +1,9 @@
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { ArrowLeft, AudioLines, ChevronRight, CircleHelp, ExternalLink, Heart, KeyRound, MessageSquareText, Monitor, Palette, type LucideIcon } from 'lucide-react';
 import { cloudNames, errorText, openKeyPage } from '../lib/brain';
-import {
-  checkNeuralTtsServer,
-  getBriefing,
-  getDeviceState,
-  getExtrasStatus,
-  getHeadlines,
-  getLiveVoiceCapabilities,
-  getOcrStatus,
-  hideCursor,
-  listFacts,
-  moveCursor,
-  openDocumentPicker,
-  openPhotoPicker,
-  readScreenText,
-  requestAssistantRole,
-  runMacro,
-  setAutoScroll,
-  setAutoSkipAds,
-  setFloatingOrb,
-  setReelsPilot,
-  stopAutoScroll,
-  toggleShowNumbers,
-  toggleTorch,
-  windowAction,
-  type AuraExtrasStatus,
-} from '../lib/auraExtras';
+import { getExtrasStatus, requestAssistantRole, type AuraExtrasStatus } from '../lib/auraExtras';
+import licenseText from '../assets/legal/LICENSE.txt?raw';
+import noticeText from '../assets/legal/NOTICE.txt?raw';
 import { allowPilot, openAppInfo } from '../lib/pilot';
 import { listNativeVoices, onWebPhone, speakNative, stopNative, type NativeVoiceList, type PhoneLink } from '../lib/phone';
 import { NOTES, type Notes } from '../lib/releaseNotes';
@@ -40,8 +17,8 @@ import { UpdateRow, type UpdateState } from './PhoneUpdate';
  * Settings on the phone, laid out like Android's own: a short menu with the current value under
  * each name, every topic on its own page, and "About and help" last. The PC keeps its drawer.
  */
-export type SettingsPage = 'menu' | 'ai' | 'gemma' | 'other' | 'pc' | 'voice' | 'talk' | 'look' | 'extras' | 'support' | 'about' | 'help' | 'notes';
-const PARENT: Partial<Record<SettingsPage, SettingsPage>> = { gemma: 'ai', other: 'ai', help: 'about', notes: 'about' };
+export type SettingsPage = 'menu' | 'ai' | 'gemma' | 'other' | 'pc' | 'voice' | 'talk' | 'look' | 'extras' | 'support' | 'about' | 'help' | 'notes' | 'licenses';
+const PARENT: Partial<Record<SettingsPage, SettingsPage>> = { gemma: 'ai', other: 'ai', help: 'about', notes: 'about', licenses: 'about' };
 /** Where "back" goes; null closes Settings. */
 export const pageBefore = (page: SettingsPage): SettingsPage | null => (page === 'menu' ? null : PARENT[page] ?? 'menu');
 
@@ -59,6 +36,7 @@ const TITLES: Record<SettingsPage, string> = {
   about: 'About and help',
   help: 'What you can say',
   notes: 'What’s new',
+  licenses: 'Open-source licenses',
 };
 const LANGS: Record<Settings['lang'], string> = {
   'en-IN': 'English (India)',
@@ -116,7 +94,6 @@ export function PhoneSettings(p: Props) {
   const web = onWebPhone(); // the PC has the AI and its keys
   const gemma = useGemma();
   const [extras, setExtras] = useState<AuraExtrasStatus | null>(null);
-  const [extrasNote, setExtrasNote] = useState('');
   const [nativeVoices, setNativeVoices] = useState<NativeVoiceList>({ male: [], female: [] });
   useEffect(() => {
     if (!web && (page === 'menu' || page === 'extras')) void getExtrasStatus().then(setExtras);
@@ -178,37 +155,21 @@ export function PhoneSettings(p: Props) {
         {page === 'extras' && !web && (
           <>
             <Card>
-              <Row name="Default assistant (ROLE_ASSISTANT)" now={extras?.defaultAssistant ? 'Active' : 'Tap to set Aura as default'} onClick={() => void requestAssistantRole()} />
-              <Row name="Floating Aura orb" now={extras?.orbRunning ? 'Running — tap to hide' : extras?.overlayAllowed ? 'Off — tap to show' : 'Permission required'} onClick={() => void setFloatingOrb(!extras?.orbRunning, p.accents[s.accent].c, s.orb).then(() => getExtrasStatus().then(setExtras))} />
-              <Row name="Show Numbers overlay" now={extras?.pilotReady ? 'Accessibility ready — tap to toggle' : 'Enable Aura Pilot in Accessibility first'} onClick={() => void toggleShowNumbers().then((r) => setExtrasNote(r ? (r.on ? 'Show Numbers turned on.' : 'Show Numbers turned off.') : 'Enable Aura Pilot in Android Accessibility settings first.'))} />
-            </Card>
-            <Card>
+              <Row name="Default assistant (ROLE_ASSISTANT)" now={extras?.defaultAssistant ? 'Active' : 'Tap to set Aura as default (Android permission)'} onClick={() => void requestAssistantRole()} />
               <Row name="1. Open Accessibility (Aura Pilot)" now={extras?.pilotReady ? 'Enabled and running' : 'Off — tap to enable (auto-hides floating orb)'} onClick={() => void allowPilot()} />
               <Row name="2. Open App info (Android 13–16 unlock)" now="Tap ⋮ → Allow restricted settings if blocked" onClick={() => void openAppInfo()} />
             </Card>
+            <p className="jv-hint">Control every feature below by voice — no switches needed:</p>
             <Card>
-              <Switch name="Auto-Skip Ads (opt-in)" now={extras?.autoSkipAds ? `On (${extras.adsSkipped ?? 0} skipped) — only Skip / Skip Ad in media apps` : 'Off — never taps install, buy or subscribe'} on={!!extras?.autoSkipAds} onFlip={(on) => void setAutoSkipAds(on).then(() => getExtrasStatus().then(setExtras))} />
-              <Row name="Auto-Scroll" now={extras?.autoScrollRunning ? 'Running — tap to stop' : 'Off — tap to start scrolling down (touch pauses)'} onClick={() => void (extras?.autoScrollRunning ? stopAutoScroll() : setAutoScroll('down')).then(() => getExtrasStatus().then(setExtras))} />
-              <Row name="Reels / Shorts Pilot" now={extras?.reelsRunning ? 'Running — tap to stop' : 'Off — advances every 15s (stops on touch or leaving app)'} onClick={() => void setReelsPilot(!extras?.reelsRunning, 15).then(() => getExtrasStatus().then(setExtras))} />
-              <Row name="Focus Mode macro" now="Volume 15% and clean Home screen" onClick={() => void runMacro('builtin_focus').then(setExtrasNote)} />
-              <Row name="Cinema Mode macro" now="Auto-Skip Ads ON and Volume 75%" onClick={() => void runMacro('builtin_cinema').then((r) => (setExtrasNote(r), getExtrasStatus().then(setExtras)))} />
-              <Row name="Night Wind-Down macro" now="Flashlight OFF, Volume 10%, Home" onClick={() => void runMacro('builtin_night').then(setExtrasNote)} />
-              <Row name="Clean Desk macro" now="Stop scroll/reels, hide cursor, Home" onClick={() => void runMacro('builtin_clean').then((r) => (setExtrasNote(r), getExtrasStatus().then(setExtras)))} />
-              <Row name="Memory DB (SQLite WAL)" now="Secret-blocked local memory facts" onClick={() => void listFacts().then((f) => setExtrasNote(f.length ? `${f.length} saved fact${f.length === 1 ? '' : 's'}: ${f.slice(0, 3).map((x) => `${x.key}=${x.value}`).join(', ')}` : 'No saved memory facts yet.'))} />
-              <Row name="Briefing & Headlines" now="Live date/time context and top India headlines" onClick={() => void Promise.all([getBriefing(), getHeadlines()]).then(([b, h]) => setExtrasNote([b, ...h.slice(0, 3).map((t) => `• ${t}`)].filter(Boolean).join('\n') || 'Unable to load briefing.'))} />
-              <Row name="Pointer cursor" now="Show or hide floating pointer cursor at center" onClick={() => void moveCursor(500, 500).then(() => setExtrasNote('Pointer cursor shown at center.'))} />
-              <Row name="Hide pointer cursor" now="Remove pointer cursor overlay" onClick={() => void hideCursor().then(() => setExtrasNote('Pointer cursor hidden.'))} />
-              <Row name="Flashlight" now={extras?.torchOn ? 'On — tap to turn off' : 'Off — tap to toggle'} onClick={() => void toggleTorch().then((r) => (setExtrasNote(r.said), getExtrasStatus().then(setExtras)))} />
-              <Row name="Split screen" now="Toggle Android split-screen mode" onClick={() => void windowAction('split_screen').then(setExtrasNote)} />
-              <Row name="Device status" now="Battery, Wi-Fi, volume and free storage" onClick={() => void getDeviceState().then((d) => setExtrasNote(d ? `Battery ${d.batteryPercent}%${d.charging ? ' (charging)' : ''}, ${d.wifi ? 'Wi-Fi' : d.connected ? 'Mobile data' : 'Offline'}, Volume ${d.volumePercent}%, Free ${d.freeStorageGb} GB.` : 'Unable to read device state.'))} />
-              <Row name="File & Photo picker" now="Zero-permission system document picker" onClick={() => void openDocumentPicker().then(setExtrasNote)} />
-              <Row name="Pick a photo" now="Open Android photo picker safely" onClick={() => void openPhotoPicker().then(setExtrasNote)} />
-              <Row name="Read screen text (OCR adapter)" now="Uses Accessibility tree (ML Kit not bundled)" onClick={() => void Promise.all([getOcrStatus(), readScreenText()]).then(([st, txt]) => setExtrasNote(st && !st.mlKitBundled ? `${txt}\n\nNote: ${st.note}` : txt))} />
-              <Row name="Live voice hardware check" now="Check echo cancel, noise suppress & AGC" onClick={() => void getLiveVoiceCapabilities().then((c) => setExtrasNote(c ? `16 kHz · AEC: ${c.aecAvailable ? 'Yes' : 'No'} · NS: ${c.nsAvailable ? 'Yes' : 'No'} · AGC: ${c.agcAvailable ? 'Yes' : 'No'}` : 'Unable to query audio hardware.'))} />
-              <Row name="Custom neural TTS server" now="Check optional Kokoro / Piper / Chatterbox server" onClick={() => void checkNeuralTtsServer().then((r) => setExtrasNote(r.url ? (r.reachable ? `Connected: ${r.url}` : `Offline: ${r.url}`) : 'No custom TTS server URL configured.'))} />
+              {FEATURE_VOICE_GUIDE.map(([name, what, say]) => (
+                <div key={name} className="ps-text">
+                  <b>{name}</b>
+                  <p>{what}</p>
+                  <q>Say: {say}</q>
+                </div>
+              ))}
             </Card>
             <p className="jv-hint">Safety Floor active: passwords, PINs, OTPs, and card details are blocked. Send, call, pay, delete, and post always ask for your Yes first.{extras?.mistakeRules ? ` (${extras.mistakeRules} mistake rule${extras.mistakeRules === 1 ? '' : 's'} saved.)` : ''}</p>
-            {extrasNote && <p style={{ padding: '0 4px', opacity: 0.85, fontSize: 13 }} role="status">{extrasNote}</p>}
           </>
         )}
 
@@ -355,8 +316,26 @@ export function PhoneSettings(p: Props) {
         {page === 'about' && (
           <>
             {!web && <UpdateRow s={p.updates} />}
-            <p className="jv-hint">Aura is licensed under the Apache License 2.0. Modified version of OpenUltron.</p>
+            <Card>
+              <Row name="Open-source licenses" now="LICENSE and NOTICE" onClick={() => go('licenses')} />
+            </Card>
             <Reset onReset={p.onReset} />
+          </>
+        )}
+        {page === 'licenses' && (
+          <>
+            <section>
+              <h3>NOTICE</h3>
+              <Card>
+                <pre className="ps-legal">{noticeText}</pre>
+              </Card>
+            </section>
+            <section>
+              <h3>LICENSE</h3>
+              <Card>
+                <pre className="ps-legal">{licenseText}</pre>
+              </Card>
+            </section>
           </>
         )}
         {page === 'help' && (
@@ -465,8 +444,29 @@ function Reset({ onReset }: { onReset: () => void }) {
 }
 
 function Support(_props: { supporter: Props['supporter']; onKey: Props['onKey']; onSupport: () => void }) {
-  return <p className="jv-hint">Aura is a modified version of OpenUltron, licensed under the Apache License 2.0.</p>;
+  return <p className="jv-hint">Aura — Personal AI Assistant. View LICENSE and NOTICE under Open-source licenses.</p>;
 }
+
+const FEATURE_VOICE_GUIDE: [name: string, what: string, say: string][] = [
+  ['Floating Aura orb', 'Shows or hides the floating orb over other apps.', 'Turn on floating orb / Turn off floating orb'],
+  ['Show Numbers & Tap by number', 'Places numbered badges on buttons so you can tap safely by number.', 'Show numbers / Tap number three / Hide numbers'],
+  ['Tap by name', 'Matches visible controls in English, Hindi, or Gujarati.', 'Tap Settings / Click Search'],
+  ['Auto-Skip Ads', 'Opt-in helper that taps only Skip / Skip Ad in video apps.', 'Turn on auto skip ads / Turn off auto skip ads / Skip ad now'],
+  ['Auto-Scroll', 'Scrolls continuously in any direction; touching the screen pauses it.', 'Auto scroll down / Auto scroll up / Stop scrolling'],
+  ['Reels / Shorts Pilot', 'Advances short videos automatically and stops on touch or exit.', 'Start reels pilot / Stop reels pilot'],
+  ['Pointer cursor', 'Shows a floating pointer and taps directly where it points.', 'Show cursor / Tap here / Hide cursor'],
+  ['Macros & routines', 'Runs safe multi-step setups for focus, movies, night, or cleanup.', 'Focus mode / Cinema mode / Night mode / Clean desk'],
+  ['Flashlight, volume & brightness', 'Adjusts hardware directly without opening Settings.', 'Flashlight on / Volume 50 percent / Brightness 70 percent'],
+  ['Window controls', 'Opens split screen, full screen, recents, quick settings, or locks screen.', 'Split screen / Full screen / Quick settings / Lock screen'],
+  ['Device status', 'Reads battery, charging, Wi-Fi/data, volume, and free storage.', 'Device status'],
+  ['Memory DB (SQLite WAL)', 'Saves non-secret facts locally; blocks passwords, OTPs, and API keys.', 'Remember parking is level 3 / Show memory'],
+  ['Briefing & headlines', 'Gives current date/time context and top India headlines.', 'Top headlines / Morning briefing'],
+  ['File & photo pickers', 'Opens Android system pickers with no broad storage permission.', 'Open file picker / Pick a photo'],
+  ['Read screen text', 'Reads visible text from the screen via Accessibility (ML Kit OCR not bundled).', 'Read screen'],
+  ['Voice hardware check', 'Checks 16 kHz echo cancellation, noise suppression, and auto gain.', 'Voice hardware check'],
+  ['Custom neural TTS server', 'Checks your optional Kokoro / Piper / Chatterbox speech server.', 'Check neural TTS server'],
+  ['Mistake rules', 'Remembers a wrong tap so Pilot avoids repeating it.', 'Wrong button / Galat button'],
+];
 
 const CSS = `
 .jv-phone .jv-drawer.ps{position:fixed;inset:0;z-index:10;display:block;color-scheme:dark;padding-top:0;animation:ps-in .22s cubic-bezier(.2,.8,.2,1)}
@@ -491,6 +491,7 @@ const CSS = `
 .ps input[type=radio]{flex:none;width:24px;height:24px;margin:0;accent-color:var(--acc)}
 .ps-text{padding:16px 18px;font-size:16px;line-height:1.45}.ps-text b{font-size:17px}
 .ps-text p{margin:4px 0 0;color:var(--muted);text-wrap:pretty}.ps-text q{display:block;margin-top:8px;color:var(--text)}
+.ps-legal{margin:0;padding:14px 16px;max-height:52dvh;overflow:auto;white-space:pre-wrap;word-break:break-word;font:12px/1.45 ui-monospace,Consolas,monospace;color:var(--muted)}
 .ps h3{display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 12px;margin:0 0 10px;font:500 18px/1.3 "Geist Variable",sans-serif;color:var(--text)}
 .ps h3 small{margin:0}
 .ps form,.ps-ask{display:flex;flex-direction:column;gap:14px}.ps-ask p{margin:0;font-size:16px;line-height:1.45;color:var(--text)}

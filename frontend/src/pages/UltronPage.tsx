@@ -10,6 +10,7 @@ import { awake, giveUp, playOut } from '../lib/awake';
 import { isGujarati, isHindi, replyIn, replyLanguage } from '../lib/language';
 import { parseSettingsCommand } from '../lib/settingsCommands';
 import { setFloatingOrb, setFloatingOrbAccent } from '../lib/auraExtras';
+import { parseFeatureVoice, runFeatureVoice } from '../lib/featureVoice';
 import { isBargeIn, isPastEcho, shouldBargeIn, STOP_WORDS } from '../lib/echo';
 import { matchesWakeWord, stripThroughWakeWord } from '../lib/wake';
 import { createRevealBuffer, revealNextSentence } from '../lib/speechSync';
@@ -1126,11 +1127,13 @@ export function UltronPage() {
       const newLook = onNativePhone() && !task ? lookCommand(text) : null;
       if (newLook) setLook(newLook);
       const routine = onNativePhone() && !task && !newLook ? await routineCommand(text, () => runId === runIdRef.current) : null;
-      const command = onNativePhone() && !task && !newLook && !routine ? parseCommand(text, isSynced()) : null;
+      const featureCmd = onNativePhone() && !task && !newLook && !routine ? parseFeatureVoice(text) : null;
+      const command = onNativePhone() && !task && !newLook && !routine && !featureCmd ? parseCommand(text, isSynced()) : null;
       const did =
         (task && (await runTask(task, known, abort.signal))) ||
         (newLook && LOOK_SAID[newLook]) ||
         routine ||
+        (featureCmd && (await runFeatureVoice(featureCmd, ACCENTS[settingsRef.current.accent].c, settingsRef.current.orb))) ||
         (onNativePhone() && !isSynced() && memoryCommand(text)) ||
         (command && (await runCommand(command)));
       if (runId !== runIdRef.current) return;
@@ -2027,8 +2030,9 @@ export function UltronPage() {
       )}
       <style>{CSS}</style>
       <div className="jv-grid" aria-hidden />
-      {/* Credit on every launch and in every screen recording */}
+      {/* Launch splash: centered app logo above A·U·R·A with even spacing */}
       <div className="jv-splash" aria-hidden>
+        <img className="jv-splash-logo" src="/aura-logo.png" alt="" />
         <div className="jv-brand">A·U·R·A</div>
         <div className="jv-sub">Personal AI Assistant</div>
       </div>
@@ -2803,7 +2807,7 @@ export function UltronPage() {
             <fieldset>
               <legend>About Aura</legend>
               <p className="jv-hint">
-                Aura is a modified version of Aura, licensed under the Apache License 2.0.
+                Aura — Personal AI Assistant. See LICENSE and NOTICE under Open-source licenses.
               </p>
             </fieldset>
             <button className="jv-reset" onClick={() => (setShowSettings(false), setTour(0))}>
@@ -2930,8 +2934,10 @@ const CSS = `
 @media(max-width:720px){.jv-panel.jv-bill{padding:16px 18px}.jv-bill-ask{gap:10px}.jv-bill .jv-bill-ask h2{font-size:21px}.jv-bill-ask p{font-size:13.5px}.jv-treat{gap:12px;padding-right:0}.jv-treat svg{width:72px;height:69px}.jv-pay{gap:12px}.jv-pay>div{gap:7px}.jv-bill-ask img{width:116px;height:116px}.jv-bill-free{gap:8px;padding-top:10px}.jv-bill .jv-bill-free .jv-reset{padding:0 11px;font-size:12px}}
 .jv-bill-foot{position:sticky;bottom:-16px;margin:12px -18px -16px;padding:10px 18px 14px;background:linear-gradient(#0000,#081529 22%)}.jv-bill-foot .ph-start{width:100%;margin:0}
 .jv-pair code{user-select:all;word-break:break-all;color:var(--acc)}
-.jv-splash{position:fixed;inset:0;z-index:30;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;background:var(--bg);pointer-events:none;animation:jv-splash 2.6s ease forwards}
-.jv-splash .jv-brand{font-size:34px}
+.jv-splash{position:fixed;inset:0;z-index:30;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;background:var(--bg);pointer-events:none;animation:jv-splash 2.6s ease forwards}
+.jv-splash-logo{width:92px;height:92px;object-fit:contain;border-radius:22px;display:block;filter:drop-shadow(0 0 22px color-mix(in srgb,var(--acc) 45%,transparent))}
+.jv-splash .jv-brand{font-size:34px;text-align:center}
+.jv-splash .jv-sub{margin-top:0;text-align:center}
 .jv-splash .jv-url{text-transform:none;letter-spacing:.1em}
 @keyframes jv-splash{0%,75%{opacity:1}100%{opacity:0;visibility:hidden}}
 @media (prefers-reduced-motion:reduce){.jv-splash{display:none}}

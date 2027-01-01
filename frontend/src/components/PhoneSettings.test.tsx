@@ -53,11 +53,14 @@ it('keeps every setting reachable', () => {
     ['talk', ['Replies', 'Aura calls you', 'Who made it']],
     ['talk', ['ADHD mode'], linked],
     ['look', ['Neural orb', 'Web orb', 'Humanoid', 'aria-label="Violet"']],
-    ['extras', ['Default assistant', 'Floating Aura orb', 'Show Numbers', 'Open Accessibility', 'Open App info', 'Auto-Skip Ads', 'Auto-Scroll', 'Reels / Shorts Pilot', 'Focus Mode macro', 'Memory DB', 'Briefing &amp; Headlines', 'Pointer cursor', 'Flashlight', 'Split screen', 'File &amp; Photo picker', 'OCR adapter', 'Live voice hardware check', 'Custom neural TTS server']],
-    ['about', ['Check for updates', 'Reset settings']],
+    ['extras', ['Default assistant', 'Open Accessibility', 'Open App info', 'Floating Aura orb', 'Show Numbers', 'Auto-Skip Ads', 'Auto-Scroll', 'Reels / Shorts Pilot', 'Pointer cursor', 'Macros', 'Memory DB', 'Briefing', 'File &amp; photo pickers', 'Read screen text', 'Voice hardware check', 'Custom neural TTS server', 'Say']],
+    ['about', ['Check for updates', 'Open-source licenses', 'Reset settings']],
+    ['licenses', ['Apache License', 'DeepX Jarvis']],
   ];
   for (const [page, texts, more] of on) for (const t of texts) expect(html(page, more), page).toContain(t);
   expect(html('talk')).not.toContain('ADHD');
+  expect(html('about')).not.toMatch(/modified version of OpenUltron/i);
+  expect(html('extras')).not.toContain('role="switch"');
 });
 
 it('goes back one page at a time', () => {
