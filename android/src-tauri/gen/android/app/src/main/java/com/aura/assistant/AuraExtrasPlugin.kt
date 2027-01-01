@@ -22,6 +22,7 @@ class ExtraTaskArgs {
 class ToggleArgs {
     var on: Boolean = false
     var accent: String = ""
+    var orbStyle: String = "neural"
 }
 
 @InvokeArg
@@ -61,7 +62,7 @@ class AuraExtrasPlugin(private val activity: Activity) : Plugin(activity) {
             )
             return invoke.resolve(JSObject().apply { put("running", false); put("needsPermission", true) })
         }
-        if (on) FloatingOrbService.start(activity, args.accent.ifBlank { null }) else FloatingOrbService.stop(activity)
+        if (on) FloatingOrbService.start(activity, args.accent.ifBlank { null }, args.orbStyle.ifBlank { "neural" }) else FloatingOrbService.stop(activity)
         invoke.resolve(JSObject().apply { put("running", on) })
     }
 

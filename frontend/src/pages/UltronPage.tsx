@@ -9,7 +9,7 @@ import { drawSphere, fire, makeMesh } from '../lib/neuralSphere';
 import { awake, giveUp, playOut } from '../lib/awake';
 import { isGujarati, isHindi, replyIn, replyLanguage } from '../lib/language';
 import { parseSettingsCommand } from '../lib/settingsCommands';
-import { setFloatingOrbAccent } from '../lib/auraExtras';
+import { setFloatingOrb, setFloatingOrbAccent } from '../lib/auraExtras';
 import { isBargeIn, isPastEcho, shouldBargeIn, STOP_WORDS } from '../lib/echo';
 import { matchesWakeWord, stripThroughWakeWord } from '../lib/wake';
 import { createRevealBuffer, revealNextSentence } from '../lib/speechSync';
@@ -314,7 +314,19 @@ export function UltronPage() {
   flyingRef.current = flying;
   const [pilotCard, setPilotCard] = useState<PilotCard | null>(null); // Pilot info sheet
   useEffect(() => (pilotCard === 'off' ? whenPilotReady(() => setPilotCard('ready')) : undefined), [pilotCard]);
-  const tapPilot = () => (flyingRef.current ? setFlying(false) : void pilotState().then(setPilotCard));
+  const tapPilot = () => {
+    if (flyingRef.current) {
+      setFlying(false);
+      void setFloatingOrb(false);
+      return;
+    }
+    void pilotState().then((st) => {
+      setPilotCard(st);
+      if (st === 'ready') {
+        void setFloatingOrb(true, ACCENTS[settingsRef.current.accent].c, settingsRef.current.orb);
+      }
+    });
+  };
   const togglePilot = () =>
     fetch(`${hub()}/v1/ultron/pilot?on=${!pilot}`, { method: 'POST', headers: authHeaders() })
       .then((r) => (r.ok ? r.json() : null))
@@ -1132,7 +1144,7 @@ export function UltronPage() {
         return resume();
       }
       if (onPhone() && flyingRef.current) {
-        const said = await fly(text, loadLink(), abort.signal);
+        const said = await fly(text, loadLink(), abort.signal, ACCENTS[settingsRef.current.accent].c, settingsRef.current.orb);
         if (runId !== runIdRef.current) return;
         say({ role: 'ultron', text: said });
         go('speaking');

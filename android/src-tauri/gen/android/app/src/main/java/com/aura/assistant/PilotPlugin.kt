@@ -26,6 +26,8 @@ class RouteArgs {
 class FlyArgs {
     var request: String = ""
     var routes: Array<RouteArgs> = emptyArray()
+    var accent: String = ""
+    var orbStyle: String = "neural"
 }
 
 @InvokeArg
@@ -55,6 +57,7 @@ class PilotPlugin(private val activity: Activity) : Plugin(activity) {
     fun fly(invoke: Invoke) {
         val args = invoke.parseArgs(FlyArgs::class.java)
         val service = PilotService.on ?: return invoke.reject("off")
+        FloatingOrbService.updateAppearance(activity, args.accent.ifBlank { null }, args.orbStyle.ifBlank { "neural" })
         val routes = args.routes.filter { val u = Uri.parse(it.url); u.scheme == "https" && u.authority in CLOUDS && u.path?.endsWith("/chat/completions") == true }
             .map { PilotRoute(it.url, it.key, JSONObject(it.body)) }
         if (routes.isEmpty() || args.request.isBlank()) return invoke.reject("no AI")

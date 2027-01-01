@@ -28,14 +28,20 @@ export const pilotRoutes = (link: PhoneLink, pc = pcKeys()) =>
     'url' in r ? [{ url: r.url, key: r.key, body: JSON.stringify(r.body) }] : [],
   );
 
-/** Does the request; resolves to what Ultron says at the end. */
-export async function fly(request: string, link: PhoneLink, signal: AbortSignal): Promise<string> {
+/** Does the request; resolves to what Aura says at the end. */
+export async function fly(
+  request: string,
+  link: PhoneLink,
+  signal: AbortSignal,
+  accent = '',
+  orbStyle: 'neural' | 'classic' = 'neural',
+): Promise<string> {
   const ways = pilotRoutes(link);
   if (!ways.length) return 'Pilot needs an AI key. Add a free one in Settings.';
   const halt = () => void invoke('plugin:ultronpilot|halt').catch(() => undefined);
   signal.addEventListener('abort', halt);
   try {
-    return (await invoke<{ said: string }>('plugin:ultronpilot|fly', { request, routes: ways })).said;
+    return (await invoke<{ said: string }>('plugin:ultronpilot|fly', { request, routes: ways, accent, orbStyle })).said;
   } catch (e) {
     return errorText(e) === 'off' ? 'Pilot is switched off in Android’s Accessibility settings.' : 'Pilot couldn’t start. Check your AI key in Settings.';
   } finally {

@@ -18,9 +18,9 @@ export async function getExtrasStatus(): Promise<AuraExtrasStatus | null> {
 export const requestAssistantRole = () =>
   onNativePhone() ? invoke('plugin:auraextras|requestAssistantRole').catch(() => undefined) : Promise.resolve();
 
-export const setFloatingOrb = (on: boolean, accent = '') =>
+export const setFloatingOrb = (on: boolean, accent = '', orbStyle: 'neural' | 'classic' = 'neural') =>
   onNativePhone()
-    ? invoke<{ running: boolean; needsPermission?: boolean }>('plugin:auraextras|setOrb', { on, accent }).catch(() => ({ running: false }))
+    ? invoke<{ running: boolean; needsPermission?: boolean }>('plugin:auraextras|setOrb', { on, accent, orbStyle }).catch(() => ({ running: false }))
     : Promise.resolve({ running: false });
 
 export const setFloatingOrbAccent = (accent: string) =>

@@ -626,16 +626,26 @@ class PilotService : AccessibilityService() {
                 if (same >= 3 && step.cmd == "open" && screen.pkg != packageName) return "${appName(screen.pkg)} is open, but I couldn't work out the next step, so I stopped."
                 if (same >= 3 && did.last().endsWith(OPEN_ALREADY)) return "${step.text} is open. Tell me if there's more to do."
                 if (same >= 3) return "I tried ${line.trim().take(40)} three times and nothing changed, so I stopped."
-                show(line.trim().take(60), listOf("STOP"))
-                val result = act(step, screen)
-                did.add("${line.trim().take(120)} -> $result")
-                acted = true
+                show("Step: ${line.trim().take(48)}", listOf("STOP"))
+                val beforeScreen = screen.text
+                var result = act(step, screen)
                 settle()
+                // Verify the screen changed; retry once if an action failed or changed nothing
+                if (step.cmd in setOf("click", "scroll", "press", "open") && (result.contains("didn't work") || result.contains("failed"))) {
+                    show("Retrying: ${line.trim().take(40)}", listOf("STOP"))
+                    SystemClock.sleep(500)
+                    result = act(step, screen)
+                    settle()
+                }
+                val after = read()
+                val changed = after.text != beforeScreen
+                val statusTag = if (!changed && step.cmd == "click") " (screen unchanged)" else ""
+                did.add("${line.trim().take(120)} -> $result$statusTag")
+                acted = true
                 if (step.cmd == "type" || step.cmd == "wait") continue
                 // A keypad keeps its buttons, so the AI's next tap still means the same one. Else: new screen, new numbers.
-                val now = if (step.cmd == "click") read() else break
-                if (now.pkg != screen.pkg || !PilotRules.sameControls(screen.items.map { it.label }, now.items.map { it.label })) break
-                screen = now
+                if (after.pkg != screen.pkg || !PilotRules.sameControls(screen.items.map { it.label }, after.items.map { it.label })) break
+                screen = after
             }
             if (!acted) return "I couldn't work out what to do next, so I stopped."
         }
@@ -668,7 +678,7 @@ class PilotService : AccessibilityService() {
             if (w.type != AccessibilityWindowInfo.TYPE_APPLICATION && !w.isActive) continue // status and navigation bars
             guard(pkg)
             if (front.isEmpty() || w.isActive) front = pkg
-            if (pkg == packageName) { out.append("(Ultron itself is in front: open the app you need)\n"); continue }
+            if (pkg == packageName) { out.append("(Aura itself is in front: open the app you need)\n"); continue }
             out.append("App: ${appName(pkg)}\n")
             walk(root, pkg, items, out, seen)
         }
@@ -974,73 +984,211 @@ class PilotService : AccessibilityService() {
         return said ?: throw Stopped(PilotRules.silent(refused))
     }
 
-    /** Your yes, on Ultron's own bar. No answer in 30 seconds means no. */
+    /**
+     * Ask yes/no by voice (with tap buttons as backup) before send, pay, delete, or post.
+     * - "stop" / "ruko" / "રોકો" halts Pilot immediately.
+     * - Unclear answer or silence (20s timeout) means NO (fail closed).
+     */
     private fun yes(question: String): Boolean {
-        show(question, listOf("No", "Yes"))
-        val ok = answers.poll(30, TimeUnit.SECONDS) == true
+        show("$question (say Yes, No, or Stop)", listOf("No", "Yes", "STOP"))
+        val stopListen = startVoiceConfirmListener()
+        val ok = try {
+            answers.poll(20, TimeUnit.SECONDS) == true
+        } finally {
+            stopListen()
+        }
         check()
         return ok
     }
 
-    // -------------------------------------------------------------- the bar
-    @SuppressLint("SetTextI18n")
-    private fun show(text: String, buttons: List<String>?, tapped: (String) -> Unit = { if (it == "STOP") halt("You pressed STOP, so I stopped.") else answers.offer(it == "Yes") }) { main.post {
-        if (BuildConfig.DEBUG) android.util.Log.d("AuraPilot", "BAR $text")
-        val d = resources.displayMetrics.density
-        fun px(v: Int) = (v * d).toInt()
-        val manager = getSystemService(WindowManager::class.java)
-        val box = bar ?: LinearLayout(this).apply {
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(px(16), px(8), px(8), px(8))
-            background = GradientDrawable().apply { setColor(Color.parseColor("#F0170808")); cornerRadius = 24 * d; setStroke(px(1), Color.parseColor("#FF3A3A")) }
-            filterTouchesWhenObscured = true // no other app may cover the question
-            val p = WindowManager.LayoutParams(resources.displayMetrics.widthPixels - px(24), WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
-                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH, PixelFormat.TRANSLUCENT)
-            setOnTouchListener { _, m -> if (m.action == MotionEvent.ACTION_OUTSIDE && learning) { val at = m.eventTime; hand.post { touched(at) } }; false }
-            p.gravity = Gravity.TOP
-            p.y = px(40)
-            try { manager.addView(this, p) } catch (_: Exception) { return@post }
-            bar = this
-        }
-        box.removeAllViews()
-        val many = (buttons?.size ?: 0) > 2 // the teaching bar: words above, buttons below
-        box.orientation = if (many) LinearLayout.VERTICAL else LinearLayout.HORIZONTAL
-        val row = if (many) LinearLayout(this) else box
-        box.addView(TextView(this).apply {
-            this.text = "Aura: $text"
-            setTextColor(Color.WHITE)
-            textSize = 14f
-            maxLines = 4
-            if (many) setPadding(0, px(6), px(8), px(6))
-            var from = 0f
-            // It can cover an app's own buttons: drag it up or down by its words.
-            setOnTouchListener { _, m ->
-                val p = box.layoutParams as WindowManager.LayoutParams
-                if (m.action == MotionEvent.ACTION_DOWN) from = m.rawY - p.y
-                else if (m.action == MotionEvent.ACTION_MOVE) { p.y = (m.rawY - from).toInt().coerceIn(px(24), (resources.displayMetrics.heightPixels - box.height).coerceAtLeast(px(24))); manager.updateViewLayout(box, p) }
-                true
+    private fun startVoiceConfirmListener(): () -> Unit {
+        var recognizer: android.speech.SpeechRecognizer? = null
+        var closed = false
+        main.post {
+            if (closed || !android.speech.SpeechRecognizer.isRecognitionAvailable(this)) return@post
+            try {
+                val r = android.speech.SpeechRecognizer.createSpeechRecognizer(this)
+                recognizer = r
+                r.setRecognitionListener(object : android.speech.RecognitionListener {
+                    override fun onResults(results: Bundle?) {
+                        if (closed) return
+                        val heard = results?.getStringArrayList(android.speech.SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
+                        show("Heard: \"$heard\"", listOf("No", "Yes", "STOP"))
+                        when (PilotRules.parseVoiceConfirm(heard)) {
+                            "stop" -> { halt("You said stop, so I stopped."); answers.offer(false) }
+                            "yes" -> answers.offer(true)
+                            else -> answers.offer(false)
+                        }
+                    }
+                    override fun onError(error: Int) {
+                        if (!closed) answers.offer(false)
+                    }
+                    override fun onReadyForSpeech(params: Bundle?) {}
+                    override fun onBeginningOfSpeech() {}
+                    override fun onRmsChanged(rmsdB: Float) {}
+                    override fun onBufferReceived(buffer: ByteArray?) {}
+                    override fun onEndOfSpeech() {}
+                    override fun onPartialResults(partialResults: Bundle?) {
+                        if (closed) return
+                        val p = partialResults?.getStringArrayList(android.speech.SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
+                        if (PilotRules.parseVoiceConfirm(p) == "stop") {
+                            halt("You said stop, so I stopped.")
+                            answers.offer(false)
+                        }
+                    }
+                    override fun onEvent(eventType: Int, params: Bundle?) {}
+                })
+                r.startListening(
+                    Intent(android.speech.RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                        putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE_MODEL, android.speech.RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                        putExtra(android.speech.RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+                    },
+                )
+            } catch (_: Exception) {
+                // Mic unavailable — tap buttons remain active as backup
             }
-        }, LinearLayout.LayoutParams(if (many) LinearLayout.LayoutParams.MATCH_PARENT else 0, LinearLayout.LayoutParams.WRAP_CONTENT, if (many) 0f else 1f))
-        if (many) box.addView(row, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
-        for (b in buttons ?: emptyList()) row.addView(Button(this).apply {
-            this.text = b
-            isAllCaps = false
-            if (many) setPadding(0, paddingTop, 0, paddingBottom) // five in a row on a narrow phone
-            filterTouchesWhenObscured = true
-            setOnClickListener { tapped(b) }
-        }, if (many) LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f) else LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT))
-    } }
+        }
+        return {
+            closed = true
+            main.post { runCatching { recognizer?.cancel(); recognizer?.destroy() } }
+        }
+    }
 
-    /** Waits until the bar is really on the screen: opening an app first can hold it back for a second, and STOP with it. */
+    // -------------------------------------------------------------- floating orb + text above it
+    private var orbCanvas: FloatingOrbView? = null
+    private var orbStatus: TextView? = null
+    private var orbButtons: LinearLayout? = null
+
+    @SuppressLint("SetTextI18n", "ClickableViewAccessibility")
+    private fun show(
+        text: String,
+        buttons: List<String>?,
+        tapped: (String) -> Unit = {
+            if (it == "STOP") halt("You pressed STOP, so I stopped.") else answers.offer(it == "Yes")
+        },
+    ) {
+        main.post {
+            if (BuildConfig.DEBUG) android.util.Log.d("AuraPilot", "ORB $text")
+            val d = resources.displayMetrics.density
+            fun px(v: Int) = (v * d).toInt()
+            val manager = getSystemService(WindowManager::class.java)
+            val accent = runCatching { Color.parseColor(FloatingOrbService.currentAccentHex) }.getOrDefault(Color.parseColor("#22d3ee"))
+            val box = bar ?: LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.END
+                filterTouchesWhenObscured = true
+                val pill = TextView(this@PilotService).apply {
+                    textSize = 13f
+                    setTextColor(Color.WHITE)
+                    maxWidth = (resources.displayMetrics.widthPixels * 0.82f).toInt()
+                    maxLines = 4
+                    setPadding(px(14), px(8), px(14), px(8))
+                    background = GradientDrawable().apply {
+                        setColor(Color.argb(238, 8, 12, 22))
+                        cornerRadius = 16 * d
+                        setStroke(px(1), Color.argb(195, Color.red(accent), Color.green(accent), Color.blue(accent)))
+                    }
+                }
+                val btnRow = LinearLayout(this@PilotService).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.END
+                }
+                val orb = FloatingOrbView(this@PilotService).apply {
+                    configure(FloatingOrbService.currentAccentHex, FloatingOrbService.currentOrbStyle)
+                }
+                val lp = WindowManager.LayoutParams(
+                    WindowManager.LayoutParams.WRAP_CONTENT,
+                    WindowManager.LayoutParams.WRAP_CONTENT,
+                    WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+                    WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                        WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                        WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH,
+                    PixelFormat.TRANSLUCENT,
+                ).apply {
+                    gravity = Gravity.BOTTOM or Gravity.END
+                    x = px(16)
+                    y = px(96)
+                }
+                setOnTouchListener { _, m ->
+                    if (m.action == MotionEvent.ACTION_OUTSIDE && learning) {
+                        val at = m.eventTime
+                        hand.post { touched(at) }
+                    }
+                    false
+                }
+                var sx = 0
+                var sy = 0
+                var tx = 0f
+                var ty = 0f
+                orb.setOnTouchListener { _, m ->
+                    when (m.action) {
+                        MotionEvent.ACTION_DOWN -> { sx = lp.x; sy = lp.y; tx = m.rawX; ty = m.rawY; true }
+                        MotionEvent.ACTION_MOVE -> {
+                            lp.x = (sx + (tx - m.rawX).toInt()).coerceAtLeast(0)
+                            lp.y = (sy + (ty - m.rawY).toInt()).coerceIn(px(24), (resources.displayMetrics.heightPixels - px(160)).coerceAtLeast(px(24)))
+                            manager.updateViewLayout(this, lp)
+                            true
+                        }
+                        else -> false
+                    }
+                }
+                // Floating text sits ABOVE the orb; backup tap buttons sit right under the text
+                addView(pill, LinearLayout.LayoutParams(WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.WRAP_CONTENT).apply { bottomMargin = px(6) })
+                addView(btnRow, LinearLayout.LayoutParams(WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.WRAP_CONTENT).apply { bottomMargin = px(8) })
+                addView(orb, LinearLayout.LayoutParams(px(64), px(64)))
+                try { manager.addView(this, lp) } catch (_: Exception) { return@post }
+                bar = this
+                orbStatus = pill
+                orbButtons = btnRow
+                orbCanvas = orb
+            }
+            orbCanvas?.configure(FloatingOrbService.currentAccentHex, FloatingOrbService.currentOrbStyle)
+            orbStatus?.apply {
+                this.text = text
+                background = GradientDrawable().apply {
+                    setColor(Color.argb(238, 8, 12, 22))
+                    cornerRadius = 16 * d
+                    setStroke(px(1), Color.argb(195, Color.red(accent), Color.green(accent), Color.blue(accent)))
+                }
+            }
+            orbButtons?.apply {
+                removeAllViews()
+                visibility = if (buttons.isNullOrEmpty()) View.GONE else View.VISIBLE
+                for (b in buttons.orEmpty()) {
+                    addView(
+                        Button(this@PilotService).apply {
+                            this.text = b
+                            isAllCaps = false
+                            textSize = 12f
+                            setTextColor(Color.WHITE)
+                            background = GradientDrawable().apply {
+                                setColor(Color.argb(225, 14, 22, 38))
+                                cornerRadius = 14 * d
+                                setStroke(px(1), accent)
+                            }
+                            setPadding(px(12), px(4), px(12), px(4))
+                            filterTouchesWhenObscured = true
+                            setOnClickListener { tapped(b) }
+                        },
+                        LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, px(36)).apply { leftMargin = px(6) },
+                    )
+                }
+            }
+        }
+    }
+
+    /** Waits until the floating orb overlay is really drawn before starting actions. */
     private fun drawn() {
         val t = SystemClock.uptimeMillis()
-        // Android's own list of what can be touched: the view itself says it's there long before that.
         while (windows.none { it.type == AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY } && SystemClock.uptimeMillis() - t < 4_000) SystemClock.sleep(50)
     }
 
     private fun hide() {
         bar?.let { try { getSystemService(WindowManager::class.java).removeView(it) } catch (_: Exception) {} }
         bar = null
+        orbStatus = null
+        orbButtons = null
+        orbCanvas = null
     }
 
     companion object {
