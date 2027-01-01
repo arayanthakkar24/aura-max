@@ -52,6 +52,6 @@ describe('transcriptStandbyHint', () => {
   it('reminds the user to say Ultron when wake word is also enabled', () => {
     const hint = transcriptStandbyHint(true, true);
     expect(hint).toContain('Hands-free is on');
-    expect(hint).toContain('Ultron');
+    expect(hint).toContain('Aura');
   });
 });

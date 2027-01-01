@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { ArrowLeft, Check, KeyRound, Monitor, Smartphone, X } from 'lucide-react';
-import { cloudNames, copyPcKeys, errorText, forgetPaidPcKeys, FREE, gemmaDelete, gemmaGet, gemmaState, keyOwner, openKeyPage, pasteKey, pcKeys, tryKey, type GemmaState, type Paid, type Provider } from '../lib/brain';
+import { cloudNames, copyPcKeys, errorText, forgetPaidPcKeys, FREE, gemmaDelete, gemmaGet, gemmaPause, gemmaResume, gemmaState, keyOwner, openKeyPage, pasteKey, pcKeys, tryKey, type GemmaState, type Paid, type Provider } from '../lib/brain';
 import type { PhoneLink } from '../lib/phone';
 
 export type SetupStep = 'start' | 'key' | 'gemma';
@@ -195,27 +195,87 @@ export function KeyStep({ link, onSave }: { link: PhoneLink; onSave: (l: PhoneLi
 
 export function GemmaStep({ link, gemma, onSave, onDone }: { link: PhoneLink; gemma: GemmaState | null; onSave: (l: PhoneLink) => void; onDone?: () => void }) {
   const [note, setNote] = useState('');
+  const [confirmMetered, setConfirmMetered] = useState(false);
   const s = gemma?.state ?? 'none';
   const pct = Math.min(100, Math.round((gemma?.done ?? 0) * 100));
-  const get = () => (setNote(''), void gemmaGet().catch((e) => setNote(errorText(e))));
+  const mbDone = gemma?.bytes ? Math.round(gemma.bytes / 1_000_000) : 0;
+  const mbTotal = gemma?.totalBytes ? Math.round(gemma.totalBytes / 1_000_000) : 2482;
+
+  const startDownload = (allowMetered: boolean) => {
+    setNote('');
+    setConfirmMetered(false);
+    void gemmaGet(allowMetered).catch((e) => {
+      const msg = errorText(e);
+      if (msg === 'METERED_CONFIRM_REQUIRED') setConfirmMetered(true);
+      else setNote(msg);
+    });
+  };
+  const resumeDownload = (allowMetered: boolean) => {
+    setNote('');
+    setConfirmMetered(false);
+    void gemmaResume(allowMetered).catch((e) => {
+      const msg = errorText(e);
+      if (msg === 'METERED_CONFIRM_REQUIRED') setConfirmMetered(true);
+      else setNote(msg);
+    });
+  };
+  const onTapStart = () => {
+    if (gemma?.isMetered) setConfirmMetered(true);
+    else startDownload(false);
+  };
+  const onTapResume = () => {
+    if (gemma?.isMetered) setConfirmMetered(true);
+    else resumeDownload(false);
+  };
+
   return (
     <>
       <p>Google’s free AI runs inside your phone. It answers and sees pictures without internet, and nothing you say leaves the phone. Cloud keys are smarter and easier on the battery.</p>
       {gemma?.lowMemory && s !== 'ready' && <p className="pu-warn">This phone has less than 6 GB of memory, so Gemma may be very slow or close by itself. A free key works better here.</p>}
-      {(s === 'none' || s === 'failed') && (
+
+      {confirmMetered && (
+        <div className="pu-cost">
+          <p><b>Mobile data / metered network detected.</b> This download is <b>2.48 GB</b> ({mbTotal - mbDone} MB remaining). Continue using mobile data?</p>
+          <button className="jv-reset jv-go" onClick={() => (s === 'paused' ? resumeDownload(true) : startDownload(true))}>
+            {s === 'paused' ? 'Resume on mobile data' : 'Download on mobile data (2.48 GB)'}
+          </button>
+          <button className="jv-reset" onClick={() => setConfirmMetered(false)}>Wait for Wi‑Fi</button>
+        </div>
+      )}
+
+      {(s === 'none' || s === 'failed') && !confirmMetered && (
         <>
-          {s === 'failed' && !note && <p role="status">The download didn’t finish. Try again.</p>}
-          <button className="jv-reset jv-go" onClick={get}>Download (2.5 GB, on Wi‑Fi)</button>
+          {(gemma?.error || (s === 'failed' && !note)) && <p className="pu-warn" role="alert">{gemma?.error || 'The download failed. Tap Retry.'}</p>}
+          <button className="jv-reset jv-go" onClick={onTapStart}>
+            {s === 'failed' ? `Retry download (${mbTotal - mbDone} MB left)` : 'Download (2.48 GB)'}
+          </button>
         </>
       )}
+
       {(s === 'loading' || s === 'waiting' || s === 'checking') && (
         <>
           <progress max={100} value={s === 'checking' ? 100 : pct} aria-label="Gemma download" />
           <p role="status">
-            {s === 'checking' ? 'Checking the download…' : s === 'waiting' ? `Waiting for Wi‑Fi (${pct}%). Already on Wi‑Fi? Your phone may count it as metered, like a hotspot. Set it to “Unmetered” in the phone’s Wi‑Fi settings.` : `${pct}%. You can leave Aura, it goes on.`}
+            {s === 'checking'
+              ? 'Verifying SHA-256 checksum…'
+              : s === 'waiting'
+                ? (gemma?.error || `Waiting for confirmation (${pct}%).`)
+                : `${pct}% (${mbDone} / ${mbTotal} MB). Resumable download active.`}
           </p>
+          {s === 'loading' && (
+            <button className="jv-reset" onClick={() => void gemmaPause().catch((e) => setNote(errorText(e)))}>Pause</button>
+          )}
         </>
       )}
+
+      {s === 'paused' && !confirmMetered && (
+        <>
+          <progress max={100} value={pct} aria-label="Gemma download paused" />
+          <p role="status">Paused at {pct}% ({mbDone} / {mbTotal} MB).</p>
+          <button className="jv-reset jv-go" onClick={onTapResume}>Resume download</button>
+        </>
+      )}
+
       {s === 'ready' && (
         <>
           <label className="pu-check">
@@ -226,7 +286,7 @@ export function GemmaStep({ link, gemma, onSave, onDone }: { link: PhoneLink; ge
         </>
       )}
       {s !== 'none' && s !== 'checking' && (
-        <button className="jv-reset" onClick={() => void gemmaDelete()}>{s === 'ready' ? 'Remove it (frees 2.5 GB)' : 'Cancel'}</button>
+        <button className="jv-reset" onClick={() => (setConfirmMetered(false), void gemmaDelete())}>{s === 'ready' ? 'Remove it (frees 2.48 GB)' : 'Cancel & delete partial file'}</button>
       )}
       <p role="alert">{note}</p>
     </>

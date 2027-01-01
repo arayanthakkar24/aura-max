@@ -3,6 +3,7 @@ package com.aura.assistant
 import android.Manifest
 import android.app.Activity
 import android.content.Intent
+import android.media.AudioAttributes
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -78,6 +79,14 @@ class VoicePlugin(private val activity: Activity) : Plugin(activity) {
     override fun load(webView: WebView) {
         tts = TextToSpeech(activity) { status ->
             ttsReady = status == TextToSpeech.SUCCESS
+            if (ttsReady) {
+                tts?.setAudioAttributes(
+                    AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_ASSISTANT)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                        .build(),
+                )
+            }
             tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
                 override fun onStart(id: String) {}
                 override fun onDone(id: String) = finish(id)
@@ -184,15 +193,21 @@ class VoicePlugin(private val activity: Activity) : Plugin(activity) {
         })
     }
 
-    /** The voice you chose in Settings. Where the phone has none, its usual one, lowered or raised. */
+    /** The voice you chose in Settings. Keeps natural pitch unless the engine only has the opposite gender. */
     private fun choose(t: TextToSpeech, want: Locale, male: Boolean) {
-        // Without that language Android silently keeps the last one: English read by a Hindi voice.
-        val locale = if (t.setLanguage(want) >= TextToSpeech.LANG_AVAILABLE) want else Locale.US.also { t.language = it }
+        val candidates = if (want.language == "en") {
+            listOf(want, Locale("en", "IN"), Locale.UK, Locale.US)
+        } else {
+            listOf(want, Locale("en", "IN"), Locale.US)
+        }
+        val locale = candidates.firstOrNull { t.isLanguageAvailable(it) >= TextToSpeech.LANG_AVAILABLE } ?: Locale.US
+        t.language = locale
         val key = "$locale $male"
         val voice = chosen[key] ?: find(t, locale, male)?.also { if (!it.isNetworkConnectionRequired) chosen[key] = it }
         using = voice?.takeIf { t.setVoice(it) == TextToSpeech.SUCCESS }
-        val sex = if (using != null) male else runCatching { t.voice?.name }.getOrNull()?.let { VoiceRules.isMale(it) }
-        t.setPitch(if (sex == male) 1f else if (male) 0.75f else 1.2f)
+        val actualVoiceName = using?.name ?: runCatching { t.voice?.name }.getOrNull()
+        val actualSex = actualVoiceName?.let { VoiceRules.isMale(it) }
+        t.setPitch(VoiceRules.naturalPitch(actualSex, male))
     }
 
     private fun find(t: TextToSpeech, locale: Locale, male: Boolean): Voice? {

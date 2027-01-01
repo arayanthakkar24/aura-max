@@ -1,5 +1,7 @@
+import { WAKE_OPTIONAL_RE, WAKE_TRAILING_RE } from './wake';
+
 /**
- * Heard text that is Ultron's own recent words coming back through a mic.
+ * Heard text that is Aura's own recent words coming back through a mic.
  * An echo repeats its words in order, so a heard word counts only inside a run
  * of 3+ consecutive words that Ultron also said in a row (first 4 letters is
  * enough: recognizers mishear a little). Echo = 4+ words, 70% of them in such
@@ -35,9 +37,11 @@ export function isBargeIn(heard: string, speaking: string): boolean {
   return long.length >= 3 && mine.length < 0.3 * long.length;
 }
 
-/** Saying just one of these while Ultron is thinking or speaking stops it. */
-export const STOP_WORDS =
-  /^\s*(ok(ay)?\s+)?((ultron|ultron)\s+)?(stop|wait|hold on|enough|shut up|quiet|ruko|bas|chup)\b[\s.!,]*(ultron|ultron|please)?[\s.!]*$/i;
+/** Saying just one of these while Aura is thinking or speaking stops it. */
+export const STOP_WORDS = new RegExp(
+  `^\\s*(?:ok(?:ay)?\\s+)?${WAKE_OPTIONAL_RE}(stop|wait|hold on|enough|shut up|quiet|ruko|bas|chup|रुको|बस|ચુપ|રોકો)\\b[\\s.!,]*${WAKE_TRAILING_RE}[\\s.!]*$`,
+  'iu',
+);
 
 /**
  * Whether live recognition text should cut Ultron off now. Stop words work

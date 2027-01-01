@@ -5,6 +5,7 @@
  * get home, …" waits for you to say "I'm home". Only what commands.ts understands can be a step.
  */
 import { parseCommand, runCommand } from './commands';
+import { stripWakeAndFiller } from './wake';
 
 export type Routine = { say: string; steps: string[] };
 
@@ -20,9 +21,9 @@ const load = (): Routine[] => {
 };
 const save = (items: Routine[]) => localStorage.setItem(ROUTINES, JSON.stringify(items));
 
-/** What was said without "hey Ultron, please", as typed. */
+/** What was said without "hey Aura, please", as typed. */
 const clean = (s: string) =>
-  s.trim().replace(/’/g, "'").replace(/^(?:(?:hey|ok|okay)\s+)?(?:ultron[\s,.!]+)?(?:(?:please|can you|could you)\s+)*/i, '').replace(/(?:[\s,]+(?:please|ultron))?[\s.!?]+$|[\s,]+(?:please|ultron)$/i, '');
+  stripWakeAndFiller(s.trim().replace(/’/g, "'")).replace(/[\s.!?]+$/, '');
 /** Two ways to say or write the same phrase give the same key. */
 const key = (s: string) => clean(s).toLowerCase().replace(/\bi am\b/g, "i'm").replace(/[^\p{L}\p{M}\p{N}]+/gu, ' ').trim();
 

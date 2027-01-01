@@ -5,6 +5,7 @@
  */
 import { invoke } from '@tauri-apps/api/core';
 import { brief } from './brief';
+import { stripWakeAndFiller } from './wake';
 
 export type Command = { action: string; text?: string; number?: number; hour?: number; minute?: number };
 
@@ -105,13 +106,11 @@ const RULES: Rule[] = [
   [`(?:open|launch|start) (?:the |my )?${NAME}`, (m) => ({ action: 'open', text: m[1].trim() })],
 ];
 
-// Not \W: that also strips Hindi letters and vowel signs.
-const FILLER = /^[^\p{L}\p{M}\p{N}+]*((hey|ok|okay)\s+)?(ultron[\s,.!]+)?((please|can you|could you)\s+)*|([\s,]+(please|ultron|sir))*[^\p{L}\p{M}\p{N}%]*$/giu;
 const ON_PHONE = /\s+(on|in) (my |the |this )?(phone|mobile)$/i;
 
 /** The command *said* is, or null when it is for the AI. *linked*: the PC does these, unless you say "on my phone". */
 export function parseCommand(said: string, linked = false, now = new Date()): Command | null {
-  const words = said.trim().replace(FILLER, '');
+  const words = stripWakeAndFiller(said);
   if (linked && !ON_PHONE.test(words)) return null;
   const text = words.replace(ON_PHONE, '').trim();
   for (const [pattern, act] of RULES) {

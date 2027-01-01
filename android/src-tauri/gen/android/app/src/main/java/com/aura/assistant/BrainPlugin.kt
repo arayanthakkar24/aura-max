@@ -2,11 +2,12 @@ package com.aura.assistant
 
 import android.app.Activity
 import android.app.ActivityManager
-import android.app.DownloadManager
 import android.content.ContentValues
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.net.Uri
 import android.os.Build
 import android.provider.MediaStore
@@ -75,6 +76,11 @@ class OpenArgs {
 }
 
 @InvokeArg
+class GemmaGetArgs {
+    var allowMetered: Boolean = false
+}
+
+@InvokeArg
 class VaultArgs {
     var data: String = ""
 }
@@ -139,14 +145,35 @@ class BrainPlugin(private val activity: Activity) : Plugin(activity) {
 
     // ---------------------------------------------------------------- gemma
     private val prefs = activity.getSharedPreferences("gemma", Context.MODE_PRIVATE)
-    private val downloads = activity.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
     private val model get() = File(activity.getExternalFilesDir(null), "gemma.litertlm")
-    /** Android may save it as gemma-1.part, after a restart for example: clear them all, or 2.5 GB stays behind. */
+    private val partFile get() = File(activity.getExternalFilesDir(null), "gemma.part")
     private fun clearParts() = activity.getExternalFilesDir(null)?.listFiles { f -> f.name.endsWith(".part") }?.forEach { it.delete() }
     private val lock = Any()
+    private val dlLock = Any()
     private var engine: Engine? = null
     private var onGpu = false
     @Volatile private var checking = false
+    @Volatile private var dlState = "none" // none | loading | paused | waiting | checking | ready | failed
+    @Volatile private var dlBytes = 0L
+    @Volatile private var dlError = ""
+    @Volatile private var dlCancel = false
+    @Volatile private var dlPause = false
+    @Volatile private var activeDlConn: HttpURLConnection? = null
+    @Volatile private var dlThreadRunning = false
+
+    private fun isMeteredNetwork(): Boolean {
+        val cm = activity.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+        val net = cm.activeNetwork ?: return false
+        val caps = cm.getNetworkCapabilities(net) ?: return false
+        return !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
+    }
+
+    private fun hasNetwork(): Boolean {
+        val cm = activity.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+        val net = cm.activeNetwork ?: return false
+        val caps = cm.getNetworkCapabilities(net) ?: return false
+        return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+    }
 
     /**
      * The graphics chip is faster, but a bad driver can crash the whole app. Each risky step
@@ -234,16 +261,207 @@ class BrainPlugin(private val activity: Activity) : Plugin(activity) {
 
     @Command
     fun gemmaget(invoke: Invoke) {
-        val dir = activity.getExternalFilesDir(null) ?: return invoke.reject("This phone has no storage for it")
-        downloads.remove(prefs.getLong(ID, -1))
-        clearParts()
-        if (dir.usableSpace < SIZE + 500_000_000) return invoke.reject("Gemma needs 3 GB of free space. Clear some and try again.")
-        val r = DownloadManager.Request(Uri.parse(MODEL_URL))
-            .setTitle("Gemma for Aura")
-            .setDestinationInExternalFilesDir(activity, null, "gemma.part")
-            .setAllowedOverMetered(false) // 2.5 GB: not on mobile data
-        prefs.edit().putLong(ID, downloads.enqueue(r)).remove(GPU_STRIKES).remove(FAILED).commit()
+        val args = runCatching { invoke.parseArgs(GemmaGetArgs::class.java) }.getOrNull()
+        val allowMetered = args?.allowMetered ?: false
+        val dir = activity.getExternalFilesDir(null) ?: return invoke.reject("This phone has no storage for the model.")
+        if (!hasNetwork()) {
+            dlState = "failed"
+            dlError = "No internet connection. Connect to Wi-Fi or mobile data and retry."
+            return invoke.reject(dlError)
+        }
+        val metered = isMeteredNetwork()
+        if (metered && !allowMetered) {
+            dlState = "waiting"
+            dlError = "Mobile data / metered network detected. Confirm to download 2.48 GB."
+            return invoke.reject("METERED_CONFIRM_REQUIRED")
+        }
+        val already = if (partFile.exists()) partFile.length() else 0L
+        val needed = (SIZE - already).coerceAtLeast(0L) + 400_000_000L
+        if (dir.usableSpace < needed) {
+            val freeMb = dir.usableSpace / 1_000_000L
+            dlState = "failed"
+            dlError = "Not enough storage (free: ${freeMb} MB, need about 3 GB)."
+            return invoke.reject(dlError)
+        }
+        startResumableDownload(allowMetered)
         invoke.resolve()
+    }
+
+    @Command
+    fun gemmapause(invoke: Invoke) {
+        dlPause = true
+        runCatching { activeDlConn?.disconnect() }
+        if (dlState == "loading" || dlState == "waiting") {
+            dlState = "paused"
+            dlError = ""
+        }
+        Log.i("AuraModel", "Download paused at $dlBytes bytes")
+        invoke.resolve()
+    }
+
+    @Command
+    fun gemmaresume(invoke: Invoke) {
+        val args = runCatching { invoke.parseArgs(GemmaGetArgs::class.java) }.getOrNull()
+        val allowMetered = args?.allowMetered ?: prefs.getBoolean(ALLOW_METERED, false)
+        if (!hasNetwork()) {
+            dlState = "paused"
+            dlError = "No internet connection. Connect and tap Resume."
+            return invoke.reject(dlError)
+        }
+        if (isMeteredNetwork() && !allowMetered) {
+            return invoke.reject("METERED_CONFIRM_REQUIRED")
+        }
+        startResumableDownload(allowMetered)
+        invoke.resolve()
+    }
+
+    private fun startResumableDownload(allowMetered: Boolean) {
+        synchronized(dlLock) {
+            if (dlThreadRunning) return
+            dlThreadRunning = true
+            dlCancel = false
+            dlPause = false
+            dlError = ""
+            dlState = "loading"
+            prefs.edit().putBoolean(ALLOW_METERED, allowMetered).remove(FAILED).apply()
+        }
+        work.execute {
+            var conn: HttpURLConnection? = null
+            try {
+                val target = partFile
+                var offset = if (target.exists() && target.length() < SIZE) target.length() else 0L
+                if (target.exists() && target.length() > SIZE) {
+                    target.delete()
+                    offset = 0L
+                }
+                dlBytes = offset
+                Log.i("AuraModel", "Starting download from offset=$offset allowMetered=$allowMetered url=$MODEL_URL")
+
+                conn = openFollowingRedirects(MODEL_URL, offset)
+                activeDlConn = conn
+                val code = conn.responseCode
+                Log.i("AuraModel", "HTTP response code=$code contentLength=${conn.contentLengthLong}")
+
+                if (code == 416) {
+                    // Range not satisfiable: file may already be complete
+                    if (target.exists() && target.length() == SIZE) {
+                        dlBytes = SIZE
+                        verifyAndInstall(target)
+                        return@execute
+                    } else {
+                        target.delete()
+                        offset = 0L
+                        conn.disconnect()
+                        conn = openFollowingRedirects(MODEL_URL, 0L)
+                        activeDlConn = conn
+                    }
+                } else if (code != 200 && code != 206) {
+                    throw IllegalStateException("Server returned HTTP $code")
+                }
+
+                // If server ignored Range and returned 200, restart from byte 0
+                val append = conn.responseCode == 206 && offset > 0L
+                if (!append) offset = 0L
+                dlBytes = offset
+
+                conn.inputStream.use { input ->
+                    java.io.FileOutputStream(target, append).use { out ->
+                        val buf = ByteArray(64 * 1024)
+                        while (!dlCancel && !dlPause) {
+                            val n = input.read(buf)
+                            if (n < 0) break
+                            out.write(buf, 0, n)
+                            offset += n
+                            dlBytes = offset
+                        }
+                        out.flush()
+                    }
+                }
+
+                if (dlCancel) {
+                    clearParts()
+                    dlBytes = 0L
+                    dlState = "none"
+                    return@execute
+                }
+                if (dlPause) {
+                    dlState = "paused"
+                    return@execute
+                }
+                if (target.length() != SIZE) {
+                    throw IllegalStateException("Incomplete download (${target.length()} / $SIZE bytes). Tap Resume.")
+                }
+                verifyAndInstall(target)
+            } catch (e: Exception) {
+                if (dlCancel) {
+                    clearParts()
+                    dlBytes = 0L
+                    dlState = "none"
+                } else if (dlPause) {
+                    dlState = "paused"
+                } else {
+                    val msg = e.message?.takeIf { it.isNotBlank() } ?: e.javaClass.simpleName
+                    Log.w("AuraModel", "Download failed: $msg", e)
+                    dlError = msg
+                    dlState = "failed"
+                    prefs.edit().putBoolean(FAILED, true).apply()
+                }
+            } finally {
+                activeDlConn = null
+                runCatching { conn?.disconnect() }
+                synchronized(dlLock) { dlThreadRunning = false }
+            }
+        }
+    }
+
+    private fun openFollowingRedirects(startUrl: String, offset: Long): HttpURLConnection {
+        var current = startUrl
+        repeat(6) {
+            val c = (URL(current).openConnection() as HttpURLConnection).apply {
+                instanceFollowRedirects = false
+                connectTimeout = 15_000
+                readTimeout = 30_000
+                setRequestProperty("User-Agent", "Aura-Android/1.0")
+                if (offset > 0L) setRequestProperty("Range", "bytes=$offset-")
+            }
+            val code = c.responseCode
+            if (code in 300..399) {
+                val loc = c.getHeaderField("Location") ?: throw IllegalStateException("Redirect missing Location header")
+                c.disconnect()
+                current = URL(URL(current), loc).toString()
+            } else {
+                return c
+            }
+        }
+        throw IllegalStateException("Too many redirects from model server")
+    }
+
+    private fun verifyAndInstall(part: File) {
+        checking = true
+        dlState = "checking"
+        dlError = ""
+        try {
+            val sha = MessageDigest.getInstance("SHA-256")
+            part.inputStream().use { f ->
+                val buf = ByteArray(1 shl 20)
+                while (true) { val n = f.read(buf); if (n < 0) break; sha.update(buf, 0, n) }
+            }
+            val actual = sha.digest().joinToString("") { "%02x".format(it) }
+            if (actual != SHA256) {
+                part.delete()
+                dlBytes = 0L
+                throw IllegalStateException("SHA-256 mismatch — file corrupted. Tap Retry.")
+            }
+            if (!part.renameTo(model)) {
+                throw IllegalStateException("Could not save verified model file.")
+            }
+            dlState = "ready"
+            dlBytes = SIZE
+            prefs.edit().remove(FAILED).remove(GPU_STRIKES).apply()
+            Log.i("AuraModel", "Model verified and ready at ${model.path}")
+        } finally {
+            checking = false
+        }
     }
 
     /** The setup screen asks this once a second while it shows. */
@@ -253,61 +471,42 @@ class BrainPlugin(private val activity: Activity) : Plugin(activity) {
         val ram = ActivityManager.MemoryInfo().also {
             (activity.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager).getMemoryInfo(it)
         }.totalMem
-        out.put("lowMemory", ram < 5_500_000_000) // phones sold as "6 GB" report a little less
-        out.put("done", 0)
-        out.put("state", when {
+        val partBytes = if (partFile.exists()) partFile.length() else 0L
+        val currentBytes = if (dlThreadRunning) dlBytes else partBytes
+        val state = when {
             model.exists() -> "ready"
             checking -> "checking"
-            else -> downloads.query(DownloadManager.Query().setFilterById(prefs.getLong(ID, -1))).use { q ->
-                fun num(column: String) = q.getLong(q.getColumnIndexOrThrow(column))
-                if (!q.moveToFirst()) return@use if (prefs.getBoolean(FAILED, false)) "failed" else "none"
-                out.put("done", num(DownloadManager.COLUMN_BYTES_DOWNLOADED_SO_FAR).toDouble() / SIZE)
-                when (num(DownloadManager.COLUMN_STATUS).toInt()) {
-                    DownloadManager.STATUS_SUCCESSFUL -> {
-                        val at = Uri.parse(q.getString(q.getColumnIndexOrThrow(DownloadManager.COLUMN_LOCAL_URI))).path!!
-                        check(File(at))
-                        "checking"
-                    }
-                    DownloadManager.STATUS_FAILED -> "failed"
-                    // Pending too: on Wi-Fi that counts as metered, Android waits without a word (#388).
-                    DownloadManager.STATUS_PENDING, DownloadManager.STATUS_PAUSED -> "waiting"
-                    else -> "loading"
-                }
-            }
-        })
-        invoke.resolve(out)
-    }
-
-    /** Only the exact file Google published is ever loaded. */
-    private fun check(part: File) {
-        checking = true
-        work.execute {
-            try {
-                val sha = MessageDigest.getInstance("SHA-256")
-                part.inputStream().use { f ->
-                    val buf = ByteArray(1 shl 20)
-                    while (true) { val n = f.read(buf); if (n < 0) break; sha.update(buf, 0, n) }
-                }
-                val ok = sha.digest().joinToString("") { "%02x".format(it) } == SHA256 && part.renameTo(model)
-                if (!ok) prefs.edit().putBoolean(FAILED, true).commit()
-            } catch (_: Exception) {
-                prefs.edit().putBoolean(FAILED, true).commit()
-            } finally {
-                downloads.remove(prefs.getLong(ID, -1)) // forgets the download; the renamed file stays
-                checking = false
-            }
+            dlThreadRunning -> dlState
+            dlState == "paused" && partBytes > 0L -> "paused"
+            dlState == "failed" -> "failed"
+            partBytes > 0L -> "paused"
+            prefs.getBoolean(FAILED, false) -> "failed"
+            else -> "none"
         }
+        out.put("lowMemory", ram < 5_500_000_000)
+        out.put("done", (currentBytes.toDouble() / SIZE).coerceIn(0.0, 1.0))
+        out.put("bytes", currentBytes)
+        out.put("totalBytes", SIZE)
+        out.put("isMetered", isMeteredNetwork())
+        out.put("error", dlError)
+        out.put("state", state)
+        invoke.resolve(out)
     }
 
     @Command
     fun gemmadelete(invoke: Invoke) {
+        dlCancel = true
+        dlPause = false
+        runCatching { activeDlConn?.disconnect() }
         work.execute {
             synchronized(lock) {
                 engine?.close()
                 engine = null
-                downloads.remove(prefs.getLong(ID, -1))
                 clearParts()
                 model.delete()
+                dlBytes = 0L
+                dlError = ""
+                dlState = "none"
                 prefs.edit().clear().commit()
             }
             invoke.resolve()
@@ -452,7 +651,7 @@ class BrainPlugin(private val activity: Activity) : Plugin(activity) {
         const val MODEL_URL = "https://huggingface.co/litert-community/gemma-4-E2B-it-litert-lm/resolve/c6a1202a829ddd234650c1adaebfa7215c935c8b/gemma-4-E2B-it.litertlm"
         const val SIZE = 2_481_831_936L
         const val SHA256 = "3bbd6af6e175fec302cf1a0ebbbf13a0dd15a446215e20abec980042d9f27415"
-        const val ID = "download"
+        const val ALLOW_METERED = "allow_metered"
         const val FAILED = "failed"
         const val GPU_STRIKES = "gpu_strikes"
         const val VAULT_ALIAS = "com.aura.assistant.vault"

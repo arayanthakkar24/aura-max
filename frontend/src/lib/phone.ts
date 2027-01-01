@@ -19,6 +19,7 @@ import { authHeaders, isTauri } from './api';
 import { copyPcKeys, type Paid, type Provider } from './brain';
 import { parseTailnetAddress } from './qr';
 import { getLinkSecrets, LINK_SECRET_KEYS, saveLinkSecrets, useVault, type LinkSecrets } from './vault';
+import { stripWakePrefix } from './wake';
 
 export type PhoneLink = {
   address: string; // https://my-pc.tail1234.ts.net (from Settings on the PC)
@@ -238,15 +239,15 @@ export async function readQr(v: HTMLVideoElement): Promise<string> {
 
 // ------------------------------------------------------------------- cameras
 export const ALLOW_CAMERA = (): string =>
-  onWebPhone() ? 'Allow it for this page in your browser’s settings, then open the camera again.' : 'Allow it in Android Settings, Apps, Ultron, Permissions.';
+  onWebPhone() ? 'Allow it for this page in your browser’s settings, then open the camera again.' : 'Allow it in Android Settings, Apps, Aura, Permissions.';
 export type Cam = 'back' | 'front' | 'both';
 
 /** "open the front camera", "use both cameras", "flip the camera", "exit vision": which one, or null. */
 export function cameraCommand(said: string, now: Cam): Cam | 'on' | 'off' | null {
-  const s = said
+  const s = stripWakePrefix(said)
     .toLowerCase()
     .replace(/[^a-z ]/g, ' ')
-    .replace(/\b(ultron|please|the|my|to|mode|now)\b/g, ' ')
+    .replace(/\b(please|the|my|to|mode|now)\b/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
   if (/^(exit|close|stop|end|turn off) (vision|cameras?)$/.test(s)) return 'off';
@@ -269,12 +270,12 @@ export function lookCommand(said: string): 'orb' | 'humanoid' | null {
     .replace(/\b(humanoids|hologram|sentinel|human (oid|void|id|form|version(?! (of|for)\b)|mode|look|avatar)|(humanity|humane|human eyed|android) (mode|form|look))\b/g, 'humanoid')
     // Speech recognition writes "orb" as one of these. Only before "mode", where they mean nothing else.
     .replace(/\b(orbs|ob|o b|obi|obe|or|ore|oar|arb|orp|aub|aur|org|orbit|off|of|all|op|herb|web|ball) (mode|mod|mood|form|look)\b/g, 'orb')
-    .replace(/\bback to (the )?(orbs|ob|o b|obe|arb|orp|orbit)\b/g, 'orb')
-    .replace(/^\s*((ultron|please|hey|ok|okay) )*((can|could|will|would) you )?/, '');
+    .replace(/\bback to (the )?(orbs|ob|o b|obe|arb|orp|orbit)\b/g, 'orb');
+  const cleaned = stripWakePrefix(s).replace(/^\s*(?:please|can|could|will|would) (?:you )?/, '');
   // A short request that names the look. Questions and jobs about it go to the AI.
-  if (s.length > 70 || !/\b(humanoid|orb)\b/.test(s)) return null;
-  if (/\b(what|why|how|who|when|is|are|does|do|did|explain|tell|about|search|find|play|message|send|call|write|rewrite|draw|picture|photo|video|buy|remind|remember|news|google|youtube|open the camera)\b/.test(s)) return null;
-  return /\borb\b(?!.*humanoid)|\b(off|close|stop|exit|quit|leave|disable|hide|remove)\b/.test(s) ? 'orb' : 'humanoid';
+  if (cleaned.length > 70 || !/\b(humanoid|orb)\b/.test(cleaned)) return null;
+  if (/\b(what|why|how|who|when|is|are|does|do|did|explain|tell|about|search|find|play|message|send|call|write|rewrite|draw|picture|photo|video|buy|remind|remember|news|google|youtube|open the camera)\b/.test(cleaned)) return null;
+  return /\borb\b(?!.*humanoid)|\b(off|close|stop|exit|quit|leave|disable|hide|remove)\b/.test(cleaned) ? 'orb' : 'humanoid';
 }
 
 /** The AI answers with this when it understood a wish for another look that lookCommand missed. Now and then it copies our own words from the talk so far: they count too, or it would claim a switch that didn't happen. */

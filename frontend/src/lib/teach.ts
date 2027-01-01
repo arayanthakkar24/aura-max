@@ -1,6 +1,7 @@
 /** Tasks you teach Ultron on the phone: you do it once, PilotService.kt does it again. No AI is involved. */
 import { invoke } from '@tauri-apps/api/core';
 import { errorText } from './brain';
+import { stripWakeAndFiller } from './wake';
 
 export type Lesson = { name: string; steps: string[] };
 export type Task = { do: 'learn' | 'replay' | 'unlearn'; name: string } | { do: 'list' };
@@ -9,8 +10,7 @@ export const lessons = (): Promise<Lesson[]> =>
   invoke<{ lessons: Lesson[] }>('plugin:ultronpilot|lessons').then((r) => r.lessons, () => []);
 export const unlearn = (name: string) => invoke('plugin:ultronpilot|unlearn', { name }).catch(() => undefined);
 
-const CALL = /^[^\p{L}\p{M}\p{N}]*((hey|ok|okay)\s+)?(ultron[\s,.!]+)?((please|can you|could you)\s+)*|([\s,]+(please|ultron|sir))*[^\p{L}\p{M}\p{N}]*$/giu;
-const plain = (s: string) => s.replace(CALL, '').trim();
+const plain = (s: string) => stripWakeAndFiller(s);
 const key = (s: string) => plain(s).toLowerCase().replace(/[^\p{L}\p{M}\p{N}]+/gu, ' ').trim();
 
 const TEACH = /^(?:(?:let me|i(?:['’]ll| will| want to)) (?:teach|show) you|teach you|watch me)(?: how)?(?: to)? (.{2,60})$/iu;
