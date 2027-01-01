@@ -78,6 +78,12 @@ class OpenArgs {
 @InvokeArg
 class GemmaGetArgs {
     var allowMetered: Boolean = false
+    var modelId: String = "gemma-4-e2b"
+}
+
+@InvokeArg
+class ModelIdArgs {
+    var modelId: String = "gemma-4-e2b"
 }
 
 @InvokeArg
@@ -143,23 +149,52 @@ class BrainPlugin(private val activity: Activity) : Plugin(activity) {
         invoke.resolve()
     }
 
-    // ---------------------------------------------------------------- gemma
+    // ---------------------------------------------------------------- offline models (Gemma + Qwen LiteRT-LM)
+    private data class OfflineModelSpec(
+        val id: String,
+        val family: String,
+        val displayName: String,
+        val description: String,
+        val fileName: String,
+        val url: String,
+        val sizeBytes: Long,
+        val sizeLabel: String,
+        val minRamGb: Int,
+        val supportsVision: Boolean,
+        val sha256: String? = null,
+    )
+
     private val prefs = activity.getSharedPreferences("gemma", Context.MODE_PRIVATE)
-    private val model get() = File(activity.getExternalFilesDir(null), "gemma.litertlm")
-    private val partFile get() = File(activity.getExternalFilesDir(null), "gemma.part")
-    private fun clearParts() = activity.getExternalFilesDir(null)?.listFiles { f -> f.name.endsWith(".part") }?.forEach { it.delete() }
+    private val legacyGemmaFile get() = File(activity.getExternalFilesDir(null), "gemma.litertlm")
+    private fun modelDir(id: String) = File(File(activity.getExternalFilesDir(null), "models"), id).apply { mkdirs() }
+    private fun modelFile(spec: OfflineModelSpec): File {
+        val f = File(modelDir(spec.id), spec.fileName)
+        if (!f.exists() && spec.id == "gemma-4-e2b" && legacyGemmaFile.exists()) return legacyGemmaFile
+        return f
+    }
+    private fun partFile(spec: OfflineModelSpec) = File(modelDir(spec.id), "${spec.fileName}.part")
+    private fun activeSpec(): OfflineModelSpec {
+        val saved = prefs.getString(ACTIVE_MODEL, null)
+        OFFLINE_MODELS.firstOrNull { it.id == saved }?.let { return it }
+        OFFLINE_MODELS.firstOrNull { modelFile(it).exists() }?.let { return it }
+        return OFFLINE_MODELS.first()
+    }
+    private fun specFor(id: String?): OfflineModelSpec =
+        OFFLINE_MODELS.firstOrNull { it.id == id } ?: activeSpec()
+
     private val lock = Any()
     private val dlLock = Any()
     private var engine: Engine? = null
+    private var engineModelId: String? = null
     private var onGpu = false
-    @Volatile private var checking = false
-    @Volatile private var dlState = "none" // none | loading | paused | waiting | checking | ready | failed
-    @Volatile private var dlBytes = 0L
-    @Volatile private var dlError = ""
+    @Volatile private var activeDlModelId: String? = null
+    @Volatile private var checkingModelId: String? = null
     @Volatile private var dlCancel = false
     @Volatile private var dlPause = false
     @Volatile private var activeDlConn: HttpURLConnection? = null
-    @Volatile private var dlThreadRunning = false
+    private val dlStates = java.util.concurrent.ConcurrentHashMap<String, String>()
+    private val dlBytesMap = java.util.concurrent.ConcurrentHashMap<String, Long>()
+    private val dlErrors = java.util.concurrent.ConcurrentHashMap<String, String>()
 
     private fun isMeteredNetwork(): Boolean {
         val cm = activity.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
@@ -184,25 +219,37 @@ class BrainPlugin(private val activity: Activity) : Plugin(activity) {
     private fun clearStrikes() { if (prefs.getInt(GPU_STRIKES, 0) != 0) prefs.edit().putInt(GPU_STRIKES, 0).apply() }
 
     private fun engine(): Engine {
-        engine?.let { return it }
+        val spec = activeSpec()
+        val f = modelFile(spec)
+        if (engine != null && engineModelId == spec.id) return engine!!
+        engine?.close()
+        engine = null
+        engineModelId = null
         fun start(b: Backend) = Engine(
-            EngineConfig(model.path, b, visionBackend = b, maxNumTokens = 4096, cacheDir = activity.cacheDir.path)
+            EngineConfig(
+                f.path,
+                b,
+                visionBackend = if (spec.supportsVision) b else null,
+                maxNumTokens = 4096,
+                cacheDir = activity.cacheDir.path,
+            ),
         ).also { it.initialize() }
         if (prefs.getInt(GPU_STRIKES, 0) < 2) {
             strike()
             try {
-                return start(Backend.GPU()).also { engine = it; onGpu = true; clearStrikes() }
-            } catch (_: Throwable) { noGpu() } // no usable graphics chip: the processor below
+                return start(Backend.GPU()).also { engine = it; engineModelId = spec.id; onGpu = true; clearStrikes() }
+            } catch (_: Throwable) { noGpu() }
         }
-        return start(Backend.CPU()).also { engine = it; onGpu = false }
+        return start(Backend.CPU()).also { engine = it; engineModelId = spec.id; onGpu = false }
     }
 
     private fun noGpu() = prefs.edit().putInt(GPU_STRIKES, 2).commit()
 
     @Command
     fun gemmawarm(invoke: Invoke) {
-        if (model.exists()) work.execute {
-            try { synchronized(lock) { engine() } } catch (e: Throwable) { Log.w("Aura", "Gemma", e) }
+        val spec = activeSpec()
+        if (modelFile(spec).exists()) work.execute {
+            try { synchronized(lock) { engine() } } catch (e: Throwable) { Log.w("AuraModel", "Warm ${spec.id}", e) }
         }
         invoke.resolve()
     }
@@ -210,11 +257,12 @@ class BrainPlugin(private val activity: Activity) : Plugin(activity) {
     @Command
     fun gemma(invoke: Invoke) {
         val args = invoke.parseArgs(GemmaArgs::class.java)
-        if (!model.exists()) return invoke.reject("Gemma is not on this phone yet")
+        val spec = activeSpec()
+        if (!modelFile(spec).exists()) return invoke.reject("No offline model downloaded yet.")
         work.execute {
             var stopped = false
             var spoke = false
-            stopNow = { stopped = true } // Stop works while the model is still loading, too
+            stopNow = { stopped = true }
             try {
                 fun reply() = synchronized(lock) {
                     val chat = ConversationConfig(
@@ -226,7 +274,7 @@ class BrainPlugin(private val activity: Activity) : Plugin(activity) {
                         stopNow = { stopped = true; c.cancelProcess() }
                         if (stopped) throw InterruptedException()
                         val ask = buildList {
-                            if (args.image.isNotEmpty()) add(Content.ImageBytes(Base64.decode(args.image, Base64.DEFAULT)))
+                            if (spec.supportsVision && args.image.isNotEmpty()) add(Content.ImageBytes(Base64.decode(args.image, Base64.DEFAULT)))
                             add(Content.Text(args.ask))
                         }
                         if (onGpu) strike()
@@ -244,125 +292,139 @@ class BrainPlugin(private val activity: Activity) : Plugin(activity) {
                     reply()
                 } catch (e: Throwable) {
                     if (stopped || spoke || !onGpu) throw e
-                    // The graphics chip loaded it but can't run it: once more, on the processor.
-                    Log.w("Aura", "Gemma on the graphics chip", e)
-                    synchronized(lock) { noGpu(); engine?.close(); engine = null }
+                    Log.w("AuraModel", "${spec.id} GPU fallback to CPU", e)
+                    synchronized(lock) { noGpu(); engine?.close(); engine = null; engineModelId = null }
                     reply()
                 }
                 end(args.onData)
                 invoke.resolve()
             } catch (e: Throwable) {
-                if (stopped && onGpu) clearStrikes() // you stopped it, it didn't crash
-                Log.w("Aura", "Gemma", e) // the engine's own words help nobody on screen
-                invoke.reject(if (stopped) "Stopped" else "Gemma couldn’t run on this phone. Close other apps and try again, or add a free AI key.")
+                if (stopped && onGpu) clearStrikes()
+                Log.w("AuraModel", "${spec.id} inference error", e)
+                invoke.reject(if (stopped) "Stopped" else "${spec.displayName} couldn’t run on this phone. Try a smaller model or close other apps.")
             }
         }
     }
 
     @Command
+    fun gemmaswitch(invoke: Invoke) {
+        val args = runCatching { invoke.parseArgs(ModelIdArgs::class.java) }.getOrNull()
+        val spec = specFor(args?.modelId)
+        if (!modelFile(spec).exists()) return invoke.reject("${spec.displayName} is not downloaded yet.")
+        synchronized(lock) {
+            if (engineModelId != spec.id) {
+                engine?.close()
+                engine = null
+                engineModelId = null
+            }
+            prefs.edit().putString(ACTIVE_MODEL, spec.id).remove(GPU_STRIKES).apply()
+        }
+        Log.i("AuraModel", "Switched active offline model to ${spec.id}")
+        invoke.resolve()
+    }
+
+    @Command
     fun gemmaget(invoke: Invoke) {
         val args = runCatching { invoke.parseArgs(GemmaGetArgs::class.java) }.getOrNull()
+        val spec = specFor(args?.modelId)
         val allowMetered = args?.allowMetered ?: false
-        val dir = activity.getExternalFilesDir(null) ?: return invoke.reject("This phone has no storage for the model.")
+        val dir = activity.getExternalFilesDir(null) ?: return invoke.reject("This phone has no storage for models.")
         if (!hasNetwork()) {
-            dlState = "failed"
-            dlError = "No internet connection. Connect to Wi-Fi or mobile data and retry."
-            return invoke.reject(dlError)
+            dlStates[spec.id] = "failed"
+            dlErrors[spec.id] = "No internet connection. Connect to Wi-Fi or mobile data and retry."
+            return invoke.reject(dlErrors[spec.id]!!)
         }
-        val metered = isMeteredNetwork()
-        if (metered && !allowMetered) {
-            dlState = "waiting"
-            dlError = "Mobile data / metered network detected. Confirm to download 2.48 GB."
+        if (isMeteredNetwork() && !allowMetered) {
+            dlStates[spec.id] = "waiting"
+            dlErrors[spec.id] = "Mobile data / metered network detected. Confirm to download ${spec.sizeLabel}."
             return invoke.reject("METERED_CONFIRM_REQUIRED")
         }
-        val already = if (partFile.exists()) partFile.length() else 0L
-        val needed = (SIZE - already).coerceAtLeast(0L) + 400_000_000L
+        val already = partFile(spec).let { if (it.exists()) it.length() else 0L }
+        val needed = (spec.sizeBytes - already).coerceAtLeast(0L) + 300_000_000L
         if (dir.usableSpace < needed) {
             val freeMb = dir.usableSpace / 1_000_000L
-            dlState = "failed"
-            dlError = "Not enough storage (free: ${freeMb} MB, need about 3 GB)."
-            return invoke.reject(dlError)
+            dlStates[spec.id] = "failed"
+            dlErrors[spec.id] = "Not enough storage (free: ${freeMb} MB, need ~${needed / 1_000_000L} MB)."
+            return invoke.reject(dlErrors[spec.id]!!)
         }
-        startResumableDownload(allowMetered)
+        startResumableDownload(spec, allowMetered)
         invoke.resolve()
     }
 
     @Command
     fun gemmapause(invoke: Invoke) {
-        dlPause = true
-        runCatching { activeDlConn?.disconnect() }
-        if (dlState == "loading" || dlState == "waiting") {
-            dlState = "paused"
-            dlError = ""
+        val args = runCatching { invoke.parseArgs(ModelIdArgs::class.java) }.getOrNull()
+        val id = args?.modelId?.takeIf { it.isNotBlank() } ?: activeDlModelId
+        if (id != null && id == activeDlModelId) {
+            dlPause = true
+            runCatching { activeDlConn?.disconnect() }
+            dlStates[id] = "paused"
+            dlErrors[id] = ""
+            Log.i("AuraModel", "Paused $id at ${dlBytesMap[id] ?: 0L} bytes")
         }
-        Log.i("AuraModel", "Download paused at $dlBytes bytes")
         invoke.resolve()
     }
 
     @Command
     fun gemmaresume(invoke: Invoke) {
         val args = runCatching { invoke.parseArgs(GemmaGetArgs::class.java) }.getOrNull()
+        val spec = specFor(args?.modelId)
         val allowMetered = args?.allowMetered ?: prefs.getBoolean(ALLOW_METERED, false)
         if (!hasNetwork()) {
-            dlState = "paused"
-            dlError = "No internet connection. Connect and tap Resume."
-            return invoke.reject(dlError)
+            dlStates[spec.id] = "paused"
+            dlErrors[spec.id] = "No internet connection. Connect and tap Resume."
+            return invoke.reject(dlErrors[spec.id]!!)
         }
         if (isMeteredNetwork() && !allowMetered) {
             return invoke.reject("METERED_CONFIRM_REQUIRED")
         }
-        startResumableDownload(allowMetered)
+        startResumableDownload(spec, allowMetered)
         invoke.resolve()
     }
 
-    private fun startResumableDownload(allowMetered: Boolean) {
+    private fun startResumableDownload(spec: OfflineModelSpec, allowMetered: Boolean) {
         synchronized(dlLock) {
-            if (dlThreadRunning) return
-            dlThreadRunning = true
+            if (activeDlModelId != null) return
+            activeDlModelId = spec.id
             dlCancel = false
             dlPause = false
-            dlError = ""
-            dlState = "loading"
-            prefs.edit().putBoolean(ALLOW_METERED, allowMetered).remove(FAILED).apply()
+            dlErrors[spec.id] = ""
+            dlStates[spec.id] = "loading"
+            prefs.edit().putBoolean(ALLOW_METERED, allowMetered).apply()
         }
         work.execute {
             var conn: HttpURLConnection? = null
             try {
-                val target = partFile
-                var offset = if (target.exists() && target.length() < SIZE) target.length() else 0L
-                if (target.exists() && target.length() > SIZE) {
+                val target = partFile(spec)
+                var offset = if (target.exists() && target.length() < spec.sizeBytes) target.length() else 0L
+                if (target.exists() && target.length() > spec.sizeBytes) {
                     target.delete()
                     offset = 0L
                 }
-                dlBytes = offset
-                Log.i("AuraModel", "Starting download from offset=$offset allowMetered=$allowMetered url=$MODEL_URL")
+                dlBytesMap[spec.id] = offset
+                Log.i("AuraModel", "Downloading ${spec.id} from offset=$offset allowMetered=$allowMetered")
 
-                conn = openFollowingRedirects(MODEL_URL, offset)
+                conn = openFollowingRedirects(spec.url, offset)
                 activeDlConn = conn
                 val code = conn.responseCode
-                Log.i("AuraModel", "HTTP response code=$code contentLength=${conn.contentLengthLong}")
-
                 if (code == 416) {
-                    // Range not satisfiable: file may already be complete
-                    if (target.exists() && target.length() == SIZE) {
-                        dlBytes = SIZE
-                        verifyAndInstall(target)
+                    if (target.exists() && target.length() == spec.sizeBytes) {
+                        dlBytesMap[spec.id] = spec.sizeBytes
+                        verifyAndInstall(spec, target)
                         return@execute
-                    } else {
-                        target.delete()
-                        offset = 0L
-                        conn.disconnect()
-                        conn = openFollowingRedirects(MODEL_URL, 0L)
-                        activeDlConn = conn
                     }
+                    target.delete()
+                    offset = 0L
+                    conn.disconnect()
+                    conn = openFollowingRedirects(spec.url, 0L)
+                    activeDlConn = conn
                 } else if (code != 200 && code != 206) {
                     throw IllegalStateException("Server returned HTTP $code")
                 }
 
-                // If server ignored Range and returned 200, restart from byte 0
                 val append = conn.responseCode == 206 && offset > 0L
                 if (!append) offset = 0L
-                dlBytes = offset
+                dlBytesMap[spec.id] = offset
 
                 conn.inputStream.use { input ->
                     java.io.FileOutputStream(target, append).use { out ->
@@ -372,44 +434,43 @@ class BrainPlugin(private val activity: Activity) : Plugin(activity) {
                             if (n < 0) break
                             out.write(buf, 0, n)
                             offset += n
-                            dlBytes = offset
+                            dlBytesMap[spec.id] = offset
                         }
                         out.flush()
                     }
                 }
 
                 if (dlCancel) {
-                    clearParts()
-                    dlBytes = 0L
-                    dlState = "none"
+                    target.delete()
+                    dlBytesMap[spec.id] = 0L
+                    dlStates[spec.id] = "none"
                     return@execute
                 }
                 if (dlPause) {
-                    dlState = "paused"
+                    dlStates[spec.id] = "paused"
                     return@execute
                 }
-                if (target.length() != SIZE) {
-                    throw IllegalStateException("Incomplete download (${target.length()} / $SIZE bytes). Tap Resume.")
+                if (target.length() != spec.sizeBytes) {
+                    throw IllegalStateException("Incomplete download (${target.length()} / ${spec.sizeBytes} bytes). Tap Resume.")
                 }
-                verifyAndInstall(target)
+                verifyAndInstall(spec, target)
             } catch (e: Exception) {
                 if (dlCancel) {
-                    clearParts()
-                    dlBytes = 0L
-                    dlState = "none"
+                    partFile(spec).delete()
+                    dlBytesMap[spec.id] = 0L
+                    dlStates[spec.id] = "none"
                 } else if (dlPause) {
-                    dlState = "paused"
+                    dlStates[spec.id] = "paused"
                 } else {
                     val msg = e.message?.takeIf { it.isNotBlank() } ?: e.javaClass.simpleName
-                    Log.w("AuraModel", "Download failed: $msg", e)
-                    dlError = msg
-                    dlState = "failed"
-                    prefs.edit().putBoolean(FAILED, true).apply()
+                    Log.w("AuraModel", "Download ${spec.id} failed: $msg", e)
+                    dlErrors[spec.id] = msg
+                    dlStates[spec.id] = "failed"
                 }
             } finally {
                 activeDlConn = null
                 runCatching { conn?.disconnect() }
-                synchronized(dlLock) { dlThreadRunning = false }
+                synchronized(dlLock) { activeDlModelId = null }
             }
         }
     }
@@ -436,78 +497,122 @@ class BrainPlugin(private val activity: Activity) : Plugin(activity) {
         throw IllegalStateException("Too many redirects from model server")
     }
 
-    private fun verifyAndInstall(part: File) {
-        checking = true
-        dlState = "checking"
-        dlError = ""
+    private fun verifyAndInstall(spec: OfflineModelSpec, part: File) {
+        checkingModelId = spec.id
+        dlStates[spec.id] = "checking"
+        dlErrors[spec.id] = ""
         try {
-            val sha = MessageDigest.getInstance("SHA-256")
-            part.inputStream().use { f ->
-                val buf = ByteArray(1 shl 20)
-                while (true) { val n = f.read(buf); if (n < 0) break; sha.update(buf, 0, n) }
+            if (spec.sha256 != null) {
+                val sha = MessageDigest.getInstance("SHA-256")
+                part.inputStream().use { f ->
+                    val buf = ByteArray(1 shl 20)
+                    while (true) { val n = f.read(buf); if (n < 0) break; sha.update(buf, 0, n) }
+                }
+                val actual = sha.digest().joinToString("") { "%02x".format(it) }
+                if (actual != spec.sha256) {
+                    part.delete()
+                    dlBytesMap[spec.id] = 0L
+                    throw IllegalStateException("SHA-256 mismatch — file corrupted. Tap Retry.")
+                }
             }
-            val actual = sha.digest().joinToString("") { "%02x".format(it) }
-            if (actual != SHA256) {
-                part.delete()
-                dlBytes = 0L
-                throw IllegalStateException("SHA-256 mismatch — file corrupted. Tap Retry.")
-            }
-            if (!part.renameTo(model)) {
+            val finalFile = File(modelDir(spec.id), spec.fileName)
+            if (finalFile.exists()) finalFile.delete()
+            if (!part.renameTo(finalFile)) {
                 throw IllegalStateException("Could not save verified model file.")
             }
-            dlState = "ready"
-            dlBytes = SIZE
-            prefs.edit().remove(FAILED).remove(GPU_STRIKES).apply()
-            Log.i("AuraModel", "Model verified and ready at ${model.path}")
+            dlStates[spec.id] = "ready"
+            dlBytesMap[spec.id] = spec.sizeBytes
+            if (!prefs.contains(ACTIVE_MODEL)) prefs.edit().putString(ACTIVE_MODEL, spec.id).apply()
+            Log.i("AuraModel", "Model ${spec.id} ready at ${finalFile.path}")
         } finally {
-            checking = false
+            checkingModelId = null
         }
     }
 
-    /** The setup screen asks this once a second while it shows. */
+    private fun modelStatus(spec: OfflineModelSpec, ramBytes: Long): JSObject {
+        val f = modelFile(spec)
+        val p = partFile(spec)
+        val partBytes = if (p.exists()) p.length() else 0L
+        val currentBytes = if (activeDlModelId == spec.id) (dlBytesMap[spec.id] ?: partBytes) else partBytes
+        val state = when {
+            f.exists() -> "ready"
+            checkingModelId == spec.id -> "checking"
+            activeDlModelId == spec.id -> dlStates[spec.id] ?: "loading"
+            dlStates[spec.id] == "failed" -> "failed"
+            partBytes > 0L -> "paused"
+            else -> "none"
+        }
+        return JSObject().apply {
+            put("id", spec.id)
+            put("family", spec.family)
+            put("displayName", spec.displayName)
+            put("description", spec.description)
+            put("sizeLabel", spec.sizeLabel)
+            put("totalBytes", spec.sizeBytes)
+            put("minRamGb", spec.minRamGb)
+            put("supportsVision", spec.supportsVision)
+            put("lowRam", ramBytes < spec.minRamGb * 920_000_000L)
+            put("bytes", if (state == "ready") spec.sizeBytes else currentBytes)
+            put("done", if (state == "ready") 1.0 else (currentBytes.toDouble() / spec.sizeBytes).coerceIn(0.0, 1.0))
+            put("state", state)
+            put("error", dlErrors[spec.id] ?: "")
+        }
+    }
+
     @Command
     fun gemmastatus(invoke: Invoke) {
-        val out = JSObject()
         val ram = ActivityManager.MemoryInfo().also {
             (activity.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager).getMemoryInfo(it)
         }.totalMem
-        val partBytes = if (partFile.exists()) partFile.length() else 0L
-        val currentBytes = if (dlThreadRunning) dlBytes else partBytes
-        val state = when {
-            model.exists() -> "ready"
-            checking -> "checking"
-            dlThreadRunning -> dlState
-            dlState == "paused" && partBytes > 0L -> "paused"
-            dlState == "failed" -> "failed"
-            partBytes > 0L -> "paused"
-            prefs.getBoolean(FAILED, false) -> "failed"
-            else -> "none"
-        }
-        out.put("lowMemory", ram < 5_500_000_000)
-        out.put("done", (currentBytes.toDouble() / SIZE).coerceIn(0.0, 1.0))
-        out.put("bytes", currentBytes)
-        out.put("totalBytes", SIZE)
-        out.put("isMetered", isMeteredNetwork())
-        out.put("error", dlError)
-        out.put("state", state)
-        invoke.resolve(out)
+        val active = activeSpec()
+        val activeObj = modelStatus(active, ram)
+        val anyReady = OFFLINE_MODELS.any { modelFile(it).exists() }
+        val arr = app.tauri.plugin.JSArray()
+        for (spec in OFFLINE_MODELS) arr.put(modelStatus(spec, ram))
+        invoke.resolve(
+            JSObject().apply {
+                put("state", if (anyReady) "ready" else activeObj.getString("state"))
+                put("done", activeObj.getDouble("done"))
+                put("bytes", activeObj.getLong("bytes"))
+                put("totalBytes", activeObj.getLong("totalBytes"))
+                put("lowMemory", ram < 5_500_000_000L)
+                put("isMetered", isMeteredNetwork())
+                put("error", activeObj.getString("error"))
+                put("activeModelId", active.id)
+                put("downloadingModelId", activeDlModelId ?: "")
+                put("models", arr)
+            },
+        )
     }
 
     @Command
     fun gemmadelete(invoke: Invoke) {
-        dlCancel = true
-        dlPause = false
-        runCatching { activeDlConn?.disconnect() }
+        val args = runCatching { invoke.parseArgs(ModelIdArgs::class.java) }.getOrNull()
+        val spec = specFor(args?.modelId)
+        if (activeDlModelId == spec.id) {
+            dlCancel = true
+            dlPause = false
+            runCatching { activeDlConn?.disconnect() }
+        }
         work.execute {
             synchronized(lock) {
-                engine?.close()
-                engine = null
-                clearParts()
-                model.delete()
-                dlBytes = 0L
-                dlError = ""
-                dlState = "none"
-                prefs.edit().clear().commit()
+                if (engineModelId == spec.id) {
+                    engine?.close()
+                    engine = null
+                    engineModelId = null
+                }
+                partFile(spec).delete()
+                modelFile(spec).delete()
+                if (spec.id == "gemma-4-e2b") legacyGemmaFile.delete()
+                dlBytesMap[spec.id] = 0L
+                dlErrors[spec.id] = ""
+                dlStates[spec.id] = "none"
+                if (prefs.getString(ACTIVE_MODEL, null) == spec.id) {
+                    val next = OFFLINE_MODELS.firstOrNull { it.id != spec.id && modelFile(it).exists() }
+                    prefs.edit().apply {
+                        if (next != null) putString(ACTIVE_MODEL, next.id) else remove(ACTIVE_MODEL)
+                    }.apply()
+                }
             }
             invoke.resolve()
         }
@@ -651,11 +756,65 @@ class BrainPlugin(private val activity: Activity) : Plugin(activity) {
         const val MODEL_URL = "https://huggingface.co/litert-community/gemma-4-E2B-it-litert-lm/resolve/c6a1202a829ddd234650c1adaebfa7215c935c8b/gemma-4-E2B-it.litertlm"
         const val SIZE = 2_481_831_936L
         const val SHA256 = "3bbd6af6e175fec302cf1a0ebbbf13a0dd15a446215e20abec980042d9f27415"
+        const val ACTIVE_MODEL = "active_model"
         const val ALLOW_METERED = "allow_metered"
         const val FAILED = "failed"
         const val GPU_STRIKES = "gpu_strikes"
         const val VAULT_ALIAS = "com.aura.assistant.vault"
         const val VAULT_IV = "iv"
         const val VAULT_CT = "ct"
+
+        // Verified official litert-community HuggingFace model catalog (Qwen specs via DeepX Jarvis by Dipeshkrydv).
+        val OFFLINE_MODELS = listOf(
+            OfflineModelSpec(
+                id = "qwen3-0.6b-lite",
+                family = "Qwen",
+                displayName = "Qwen 3 · 0.6B Fast",
+                description = "Fastest everyday offline replies on phones with 4 GB RAM or more.",
+                fileName = "Qwen3-0.6B_dynamic_wi4b32_afp32.litertlm",
+                url = "https://huggingface.co/litert-community/Qwen3-0.6B/resolve/main/Qwen3-0.6B_dynamic_wi4b32_afp32.litertlm",
+                sizeBytes = 343_490_560L,
+                sizeLabel = "328 MB",
+                minRamGb = 4,
+                supportsVision = false,
+            ),
+            OfflineModelSpec(
+                id = "qwen3-0.6b",
+                family = "Qwen",
+                displayName = "Qwen 3 · 0.6B",
+                description = "Sharper Qwen 3 quality for compact offline chat.",
+                fileName = "Qwen3-0.6B.litertlm",
+                url = "https://huggingface.co/litert-community/Qwen3-0.6B/resolve/main/Qwen3-0.6B.litertlm",
+                sizeBytes = 613_722_264L,
+                sizeLabel = "585 MB",
+                minRamGb = 4,
+                supportsVision = false,
+            ),
+            OfflineModelSpec(
+                id = "qwen2.5-1.5b",
+                family = "Qwen",
+                displayName = "Qwen 2.5 · 1.5B",
+                description = "Stronger multilingual, Hindi & Hinglish reasoning.",
+                fileName = "Qwen2.5-1.5B-Instruct_multi-prefill-seq_q8_ekv4096.litertlm",
+                url = "https://huggingface.co/litert-community/Qwen2.5-1.5B-Instruct/resolve/5e6e7a58d03777898b31330a15d2e0a5a9107de3/Qwen2.5-1.5B-Instruct_multi-prefill-seq_q8_ekv4096.litertlm",
+                sizeBytes = 1_597_922_856L,
+                sizeLabel = "1.49 GB",
+                minRamGb = 6,
+                supportsVision = false,
+            ),
+            OfflineModelSpec(
+                id = "gemma-4-e2b",
+                family = "Gemma",
+                displayName = "Gemma 4 · E2B",
+                description = "Google Gemma 4 with text & camera vision support.",
+                fileName = "gemma-4-E2B-it.litertlm",
+                url = "https://huggingface.co/litert-community/gemma-4-E2B-it-litert-lm/resolve/c6a1202a829ddd234650c1adaebfa7215c935c8b/gemma-4-E2B-it.litertlm",
+                sizeBytes = 2_481_831_936L,
+                sizeLabel = "2.48 GB",
+                minRamGb = 6,
+                supportsVision = true,
+                sha256 = "3bbd6af6e175fec302cf1a0ebbbf13a0dd15a446215e20abec980042d9f27415",
+            ),
+        )
     }
 }

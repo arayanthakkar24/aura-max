@@ -23,6 +23,7 @@ fn main() {
                     "gemmaget",
                     "gemmapause",
                     "gemmaresume",
+                    "gemmaswitch",
                     "gemmastatus",
                     "gemmadelete",
                     "open",

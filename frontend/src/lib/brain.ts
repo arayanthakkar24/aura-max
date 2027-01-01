@@ -271,7 +271,22 @@ export async function tryKey(link: PhoneLink, p: Provider, key: string): Promise
   }
 }
 
-// ---------------------------------------------------------------------- gemma
+// ---------------------------------------------------------------------- offline models (Gemma + Qwen)
+export type OfflineModelInfo = {
+  id: string;
+  family: string;
+  displayName: string;
+  description: string;
+  sizeLabel: string;
+  totalBytes: number;
+  minRamGb: number;
+  supportsVision: boolean;
+  lowRam: boolean;
+  bytes: number;
+  done: number;
+  state: 'none' | 'loading' | 'paused' | 'waiting' | 'checking' | 'ready' | 'failed';
+  error: string;
+};
 export type GemmaState = {
   state: 'none' | 'loading' | 'paused' | 'waiting' | 'checking' | 'ready' | 'failed';
   done: number;
@@ -280,21 +295,28 @@ export type GemmaState = {
   totalBytes?: number;
   isMetered?: boolean;
   error?: string;
+  activeModelId?: string;
+  downloadingModelId?: string;
+  models?: OfflineModelInfo[];
 };
 export const gemmaState = (): Promise<GemmaState> =>
   invoke<GemmaState>('plugin:ultronbrain|gemmastatus').catch(() => ({ state: 'none', done: 0, lowMemory: false }) as GemmaState);
-/** Load Gemma before you ask, when it is the one that will answer. */
+/** Load the active offline model before you ask, when it is the one that will answer. */
 export async function warmGemma(link: PhoneLink): Promise<void> {
   const g = await gemmaState();
   if (g.state !== 'ready' || g.lowMemory) return;
   if (link.gemmaFirst || !navigator.onLine || !cloudNames(link).length) await invoke('plugin:ultronbrain|gemmawarm').catch(() => undefined);
 }
-export const gemmaGet = (allowMetered = false): Promise<void> =>
-  invoke('plugin:ultronbrain|gemmaget', { allowMetered });
-export const gemmaPause = (): Promise<void> => invoke('plugin:ultronbrain|gemmapause');
-export const gemmaResume = (allowMetered = false): Promise<void> =>
-  invoke('plugin:ultronbrain|gemmaresume', { allowMetered });
-export const gemmaDelete = (): Promise<void> => invoke('plugin:ultronbrain|gemmadelete');
+export const gemmaGet = (allowMetered = false, modelId = 'gemma-4-e2b'): Promise<void> =>
+  invoke('plugin:ultronbrain|gemmaget', { allowMetered, modelId });
+export const gemmaPause = (modelId?: string): Promise<void> =>
+  invoke('plugin:ultronbrain|gemmapause', { modelId: modelId ?? '' });
+export const gemmaResume = (allowMetered = false, modelId = 'gemma-4-e2b'): Promise<void> =>
+  invoke('plugin:ultronbrain|gemmaresume', { allowMetered, modelId });
+export const gemmaSwitch = (modelId: string): Promise<void> =>
+  invoke('plugin:ultronbrain|gemmaswitch', { modelId });
+export const gemmaDelete = (modelId = 'gemma-4-e2b'): Promise<void> =>
+  invoke('plugin:ultronbrain|gemmadelete', { modelId });
 export async function openKeyPage(page: Provider | 'star' | 'problem' | 'releases' | 'privacy' | 'credits' | 'instagram'): Promise<void> {
   if (!isTauri()) return;
   await invoke('plugin:ultronbrain|open', { page });

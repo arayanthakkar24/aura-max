@@ -62,3 +62,12 @@ SOFTWARE.
 Instant Android Commands (CommandRunner)
 Adapted from Vikas Kashyap's (https://github.com/vikas-kashyap97) phone app
 contribution (OpenUltron PR #83), originally distributed under Apache-2.0.
+
+---
+
+Offline Model Catalog Specifications (Qwen + Gemma LiteRT-LM entries)
+Model metadata (IDs, official litert-community HuggingFace URLs, sizes, and
+recommended RAM minimums) adapted from DeepX Jarvis by Dipeshkrydv
+(https://github.com/Dipeshkrydv/deepx-jarvis-releases), file:
+`app/src/main/java/ai/skydive/agent/brain/LocalModelManager.kt`.
+No 3D characters or images from DeepX Jarvis are used in Aura.

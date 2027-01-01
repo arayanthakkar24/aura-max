@@ -22,7 +22,7 @@ export const pageBefore = (page: SettingsPage): SettingsPage | null => (page ===
 const TITLES: Record<SettingsPage, string> = {
   menu: 'Settings',
   ai: 'AI and keys',
-  gemma: 'Gemma on this phone',
+  gemma: 'Offline on this phone',
   other: 'Another AI',
   pc: 'Your PC',
   voice: 'Voice and language',
@@ -122,7 +122,7 @@ export function PhoneSettings(p: Props) {
         {page === 'menu' && (
           <>
             <Card>
-              {!web && <Row icon={KeyRound} name="AI and keys" now={clouds.join(', ') || (gemma?.state === 'ready' ? 'Gemma on this phone' : 'Add a free key')} onClick={() => go('ai')} />}
+              {!web && <Row icon={KeyRound} name="AI and keys" now={clouds.join(', ') || (gemma?.state === 'ready' ? 'Offline model ready' : 'Add a free key')} onClick={() => go('ai')} />}
               <Row icon={Monitor} name="Your PC" now={!web && link.standalone ? 'Not used' : p.linked ? 'Linked' : (web || link.address) && link.key ? 'Not answering' : 'Not linked yet'} onClick={() => go('pc')} />
             </Card>
             <Card>
@@ -141,7 +141,7 @@ export function PhoneSettings(p: Props) {
           <>
             <div className="pu ps-pu"><KeyStep link={link} onSave={p.onSave} /></div>
             <Card>
-              <Row name="Gemma on this phone" now={gemma?.state === 'ready' ? 'Ready, works without internet' : 'Private and free, no key. 2.5 GB'} onClick={() => go('gemma')} />
+              <Row name="Offline on this phone" now={gemma?.state === 'ready' ? 'Ready — tap to switch or manage models' : 'Gemma & Qwen models, works without internet'} onClick={() => go('gemma')} />
               <Row name="Another AI" now={link.cloudKey ? 'Key added' : 'Any service with an OpenAI-style address'} onClick={() => go('other')} />
             </Card>
           </>

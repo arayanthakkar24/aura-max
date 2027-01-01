@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { ArrowLeft, Check, KeyRound, Monitor, Smartphone, X } from 'lucide-react';
-import { cloudNames, copyPcKeys, errorText, forgetPaidPcKeys, FREE, gemmaDelete, gemmaGet, gemmaPause, gemmaResume, gemmaState, keyOwner, openKeyPage, pasteKey, pcKeys, tryKey, type GemmaState, type Paid, type Provider } from '../lib/brain';
+import { cloudNames, copyPcKeys, errorText, forgetPaidPcKeys, FREE, gemmaDelete, gemmaGet, gemmaPause, gemmaResume, gemmaState, gemmaSwitch, keyOwner, openKeyPage, pasteKey, pcKeys, tryKey, type GemmaState, type OfflineModelInfo, type Paid, type Provider } from '../lib/brain';
 import type { PhoneLink } from '../lib/phone';
 
 export type SetupStep = 'start' | 'key' | 'gemma';
@@ -193,101 +193,120 @@ export function KeyStep({ link, onSave }: { link: PhoneLink; onSave: (l: PhoneLi
   );
 }
 
+const FALLBACK_MODELS: OfflineModelInfo[] = [
+  { id: 'qwen3-0.6b-lite', family: 'Qwen', displayName: 'Qwen 3 · 0.6B Fast', description: 'Fastest everyday offline replies.', sizeLabel: '328 MB', totalBytes: 343_490_560, minRamGb: 4, supportsVision: false, lowRam: false, bytes: 0, done: 0, state: 'none', error: '' },
+  { id: 'qwen3-0.6b', family: 'Qwen', displayName: 'Qwen 3 · 0.6B', description: 'Sharper Qwen 3 quality for compact offline chat.', sizeLabel: '585 MB', totalBytes: 613_722_264, minRamGb: 4, supportsVision: false, lowRam: false, bytes: 0, done: 0, state: 'none', error: '' },
+  { id: 'qwen2.5-1.5b', family: 'Qwen', displayName: 'Qwen 2.5 · 1.5B', description: 'Stronger multilingual, Hindi & Hinglish reasoning.', sizeLabel: '1.49 GB', totalBytes: 1_597_922_856, minRamGb: 6, supportsVision: false, lowRam: false, bytes: 0, done: 0, state: 'none', error: '' },
+  { id: 'gemma-4-e2b', family: 'Gemma', displayName: 'Gemma 4 · E2B', description: 'Google Gemma 4 with text & camera vision support.', sizeLabel: '2.48 GB', totalBytes: 2_481_831_936, minRamGb: 6, supportsVision: true, lowRam: false, bytes: 0, done: 0, state: 'none', error: '' },
+];
+
 export function GemmaStep({ link, gemma, onSave, onDone }: { link: PhoneLink; gemma: GemmaState | null; onSave: (l: PhoneLink) => void; onDone?: () => void }) {
   const [note, setNote] = useState('');
-  const [confirmMetered, setConfirmMetered] = useState(false);
-  const s = gemma?.state ?? 'none';
-  const pct = Math.min(100, Math.round((gemma?.done ?? 0) * 100));
-  const mbDone = gemma?.bytes ? Math.round(gemma.bytes / 1_000_000) : 0;
-  const mbTotal = gemma?.totalBytes ? Math.round(gemma.totalBytes / 1_000_000) : 2482;
+  const [confirmMeteredFor, setConfirmMeteredFor] = useState<string | null>(null);
+  const models = gemma?.models?.length ? gemma.models : FALLBACK_MODELS;
+  const activeId = gemma?.activeModelId || models.find((m) => m.state === 'ready')?.id || '';
+  const anyReady = models.some((m) => m.state === 'ready');
 
-  const startDownload = (allowMetered: boolean) => {
+  const startDl = (m: OfflineModelInfo, allowMetered: boolean) => {
     setNote('');
-    setConfirmMetered(false);
-    void gemmaGet(allowMetered).catch((e) => {
+    setConfirmMeteredFor(null);
+    void gemmaGet(allowMetered, m.id).catch((e) => {
       const msg = errorText(e);
-      if (msg === 'METERED_CONFIRM_REQUIRED') setConfirmMetered(true);
+      if (msg === 'METERED_CONFIRM_REQUIRED') setConfirmMeteredFor(m.id);
       else setNote(msg);
     });
   };
-  const resumeDownload = (allowMetered: boolean) => {
+  const resumeDl = (m: OfflineModelInfo, allowMetered: boolean) => {
     setNote('');
-    setConfirmMetered(false);
-    void gemmaResume(allowMetered).catch((e) => {
+    setConfirmMeteredFor(null);
+    void gemmaResume(allowMetered, m.id).catch((e) => {
       const msg = errorText(e);
-      if (msg === 'METERED_CONFIRM_REQUIRED') setConfirmMetered(true);
+      if (msg === 'METERED_CONFIRM_REQUIRED') setConfirmMeteredFor(m.id);
       else setNote(msg);
     });
-  };
-  const onTapStart = () => {
-    if (gemma?.isMetered) setConfirmMetered(true);
-    else startDownload(false);
-  };
-  const onTapResume = () => {
-    if (gemma?.isMetered) setConfirmMetered(true);
-    else resumeDownload(false);
   };
 
   return (
     <>
-      <p>Google’s free AI runs inside your phone. It answers and sees pictures without internet, and nothing you say leaves the phone. Cloud keys are smarter and easier on the battery.</p>
-      {gemma?.lowMemory && s !== 'ready' && <p className="pu-warn">This phone has less than 6 GB of memory, so Gemma may be very slow or close by itself. A free key works better here.</p>}
+      <p>Run private AI models directly on this phone with zero internet. Choose a lighter Qwen model for speed or Gemma 4 for vision + richer replies.</p>
 
-      {confirmMetered && (
-        <div className="pu-cost">
-          <p><b>Mobile data / metered network detected.</b> This download is <b>2.48 GB</b> ({mbTotal - mbDone} MB remaining). Continue using mobile data?</p>
-          <button className="jv-reset jv-go" onClick={() => (s === 'paused' ? resumeDownload(true) : startDownload(true))}>
-            {s === 'paused' ? 'Resume on mobile data' : 'Download on mobile data (2.48 GB)'}
-          </button>
-          <button className="jv-reset" onClick={() => setConfirmMetered(false)}>Wait for Wi‑Fi</button>
-        </div>
+      {anyReady && (
+        <label className="pu-check">
+          <input type="checkbox" checked={link.gemmaFirst} onChange={(e) => onSave({ ...link, gemmaFirst: e.target.checked })} />
+          <span><b>Always use offline model first</b><small>Off: steps in when there is no internet or no cloud key.</small></span>
+        </label>
       )}
 
-      {(s === 'none' || s === 'failed') && !confirmMetered && (
-        <>
-          {(gemma?.error || (s === 'failed' && !note)) && <p className="pu-warn" role="alert">{gemma?.error || 'The download failed. Tap Retry.'}</p>}
-          <button className="jv-reset jv-go" onClick={onTapStart}>
-            {s === 'failed' ? `Retry download (${mbTotal - mbDone} MB left)` : 'Download (2.48 GB)'}
-          </button>
-        </>
-      )}
-
-      {(s === 'loading' || s === 'waiting' || s === 'checking') && (
-        <>
-          <progress max={100} value={s === 'checking' ? 100 : pct} aria-label="Gemma download" />
-          <p role="status">
-            {s === 'checking'
-              ? 'Verifying SHA-256 checksum…'
-              : s === 'waiting'
-                ? (gemma?.error || `Waiting for confirmation (${pct}%).`)
-                : `${pct}% (${mbDone} / ${mbTotal} MB). Resumable download active.`}
-          </p>
-          {s === 'loading' && (
-            <button className="jv-reset" onClick={() => void gemmaPause().catch((e) => setNote(errorText(e)))}>Pause</button>
-          )}
-        </>
-      )}
-
-      {s === 'paused' && !confirmMetered && (
-        <>
-          <progress max={100} value={pct} aria-label="Gemma download paused" />
-          <p role="status">Paused at {pct}% ({mbDone} / {mbTotal} MB).</p>
-          <button className="jv-reset jv-go" onClick={onTapResume}>Resume download</button>
-        </>
-      )}
-
-      {s === 'ready' && (
-        <>
-          <label className="pu-check">
-            <input type="checkbox" checked={link.gemmaFirst} onChange={(e) => onSave({ ...link, gemmaFirst: e.target.checked })} />
-            <span><b>Always use Gemma first</b><small>Off: Gemma steps in when there is no internet or no key.</small></span>
-          </label>
-          {onDone && <button className="jv-reset jv-go" onClick={onDone}>Done</button>}
-        </>
-      )}
-      {s !== 'none' && s !== 'checking' && (
-        <button className="jv-reset" onClick={() => (setConfirmMetered(false), void gemmaDelete())}>{s === 'ready' ? 'Remove it (frees 2.48 GB)' : 'Cancel & delete partial file'}</button>
-      )}
+      {models.map((m) => {
+        const pct = Math.min(100, Math.round(m.done * 100));
+        const mbDone = Math.round(m.bytes / 1_000_000);
+        const mbTotal = Math.round(m.totalBytes / 1_000_000);
+        const isActive = m.state === 'ready' && activeId === m.id;
+        const askingMetered = confirmMeteredFor === m.id;
+        const busyOther = !!gemma?.downloadingModelId && gemma.downloadingModelId !== m.id;
+        return (
+          <section key={m.id} className="pu-ai" style={{ padding: '14px 18px', gap: 10 }}>
+            <div>
+              <div style={{ flex: 1 }}>
+                <b>{m.displayName}{isActive ? ' · Active' : ''}</b>
+                <small>{m.sizeLabel} · {m.minRamGb} GB RAM{m.supportsVision ? ' · Vision' : ' · Text'}</small>
+                <small>{m.description}</small>
+              </div>
+            </div>
+            {m.lowRam && m.state !== 'ready' && (
+              <p className="pu-warn" style={{ fontSize: 13 }}>May run slowly on this device (recommends {m.minRamGb} GB RAM).</p>
+            )}
+            {askingMetered && (
+              <div className="pu-cost">
+                <p><b>Mobile data / metered network detected.</b> {m.displayName} is <b>{m.sizeLabel}</b> ({Math.max(1, mbTotal - mbDone)} MB left). Download on mobile data?</p>
+                <button className="jv-reset jv-go" onClick={() => (m.state === 'paused' ? resumeDl(m, true) : startDl(m, true))}>
+                  {m.state === 'paused' ? `Resume on mobile data` : `Download (${m.sizeLabel})`}
+                </button>
+                <button className="jv-reset" onClick={() => setConfirmMeteredFor(null)}>Wait for Wi‑Fi</button>
+              </div>
+            )}
+            {(m.state === 'none' || m.state === 'failed') && !askingMetered && (
+              <>
+                {m.error && <p className="pu-warn" role="alert" style={{ fontSize: 13 }}>{m.error}</p>}
+                <button
+                  className="jv-reset jv-go"
+                  disabled={busyOther}
+                  onClick={() => (gemma?.isMetered ? setConfirmMeteredFor(m.id) : startDl(m, false))}
+                >
+                  {m.state === 'failed' ? `Retry (${Math.max(1, mbTotal - mbDone)} MB left)` : `Download (${m.sizeLabel})`}
+                </button>
+              </>
+            )}
+            {(m.state === 'loading' || m.state === 'waiting' || m.state === 'checking') && (
+              <>
+                <progress max={100} value={m.state === 'checking' ? 100 : pct} aria-label={`${m.displayName} download`} />
+                <p role="status" style={{ fontSize: 13 }}>
+                  {m.state === 'checking' ? 'Verifying checksum…' : `${pct}% (${mbDone} / ${mbTotal} MB)`}
+                </p>
+                {m.state === 'loading' && (
+                  <button className="jv-reset" onClick={() => void gemmaPause(m.id).catch((e) => setNote(errorText(e)))}>Pause</button>
+                )}
+              </>
+            )}
+            {m.state === 'paused' && !askingMetered && (
+              <>
+                <progress max={100} value={pct} aria-label={`${m.displayName} paused`} />
+                <p role="status" style={{ fontSize: 13 }}>Paused at {pct}% ({mbDone} / ${mbTotal} MB).</p>
+                <button className="jv-reset jv-go" disabled={busyOther} onClick={() => (gemma?.isMetered ? setConfirmMeteredFor(m.id) : resumeDl(m, false))}>Resume</button>
+              </>
+            )}
+            {m.state === 'ready' && !isActive && (
+              <button className="jv-reset jv-go" onClick={() => void gemmaSwitch(m.id).catch((e) => setNote(errorText(e)))}>Use this model</button>
+            )}
+            {m.state !== 'none' && m.state !== 'checking' && (
+              <button className="jv-reset" onClick={() => (setConfirmMeteredFor(null), void gemmaDelete(m.id))}>
+                {m.state === 'ready' ? `Delete (frees ${m.sizeLabel})` : 'Cancel & delete partial file'}
+              </button>
+            )}
+          </section>
+        );
+      })}
+      {onDone && anyReady && <button className="jv-reset jv-go" onClick={onDone}>Done</button>}
       <p role="alert">{note}</p>
     </>
   );

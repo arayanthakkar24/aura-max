@@ -43,8 +43,8 @@ it('marks About and help when a new version is out', () => {
 it('keeps every setting reachable', () => {
   const linked = { linked: true, adhd: false };
   const on: [SettingsPage, string[], Partial<Props>?][] = [
-    ['ai', ['OpenRouter', 'NVIDIA', 'Google', 'Claude', 'OpenAI', 'Gemma on this phone', 'Another AI']],
-    ['gemma', ['Download (2.48 GB']],
+    ['ai', ['OpenRouter', 'NVIDIA', 'Google', 'Claude', 'OpenAI', 'Offline on this phone', 'Another AI']],
+    ['gemma', ['Qwen 3 · 0.6B Fast', 'Qwen 3 · 0.6B', 'Qwen 2.5 · 1.5B', 'Gemma 4 · E2B', 'Download (328 MB)', 'Download (2.48 GB)']],
     ['other', ['API key', 'Model', 'API address']],
     ['pc', ['Standalone', 'Linked to my PC']],
     ['pc', ['Your PC answers with'], linked],
