@@ -1,6 +1,6 @@
 [package]
 name = "aura-assistant"
-version = "1.0.12"
+version = "1.0.13"
 description = "Aura for Android: the Aura HUD, standalone or linked to the desktop app"
 edition = "2021"
 license = "Apache-2.0"

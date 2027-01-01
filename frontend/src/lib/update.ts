@@ -1,13 +1,20 @@
 /**
  * New versions of the phone app, straight from this project's releases on GitHub.
- * UpdatePlugin.kt downloads the file, checks it, and opens Android's installer.
+ * UpdatePlugin.kt downloads the file, verifies its SHA-256, and opens Android's installer.
  */
-import { invoke } from '@tauri-apps/api/core';
+import { Channel, invoke } from '@tauri-apps/api/core';
 
 type Asset = { name: string; size: number; digest?: string | null; browser_download_url: string };
 export type Release = { tag_name: string; body?: string | null; draft?: boolean; assets: Asset[] };
 export type Update = { version: string; url: string; sha256: string; mb: number; news: string[] };
 type Phone = { version: string; abis: string[]; ready: string };
+
+const RELEASES_URL = 'https://api.github.com/repos/arayanthakkar24/aura-max/releases?per_page=15';
+const CHECK_KEY = 'ultron.update.checked';
+const FOUND_KEY = 'ultron.update.found';
+const LATER_KEY = 'ultron.update.later';
+const SIX_HOURS_MS = 6 * 3600_000;
+const DAY_MS = 24 * 3600_000;
 
 const CHIP: Record<string, string> = { 'arm64-v8a': 'arm64', x86_64: 'x86_64' };
 
@@ -47,26 +54,62 @@ export function pick(releases: Release[], phone: Pick<Phone, 'version' | 'abis'>
 
 export const phoneApp = (): Promise<Phone> => invoke<Phone>('plugin:ultronupdate|state');
 
-/** Auto-updater disabled: never contacts GitHub or any update server. */
-export async function findUpdate(_phone: Phone): Promise<Update | null> {
-  return null;
+/** Looks on GitHub Releases for a newer signed Aura Android APK with a verified SHA-256 digest. */
+export async function findUpdate(phone: Phone): Promise<Update | null> {
+  const res = await fetch(RELEASES_URL, { headers: { Accept: 'application/vnd.github+json' } });
+  if (!res.ok) throw new Error(`GitHub returned ${res.status}`);
+  const releases = (await res.json()) as Release[];
+  const found = pick(Array.isArray(releases) ? releases : [], phone);
+  try {
+    localStorage.setItem(CHECK_KEY, String(Date.now()));
+    if (found) localStorage.setItem(FOUND_KEY, JSON.stringify(found));
+    else localStorage.removeItem(FOUND_KEY);
+  } catch { /* ignore storage errors */ }
+  return found;
 }
 
 /** What the last look found, until you have it. */
-export function lastFound(_phone: Pick<Phone, 'version'>): Update | null {
-  return null;
+export function lastFound(phone: Pick<Phone, 'version'>): Update | null {
+  try {
+    const raw = localStorage.getItem(FOUND_KEY);
+    if (!raw) return null;
+    const u = JSON.parse(raw) as Update;
+    return u?.version && isNewer(u.version, phone.version) ? u : null;
+  } catch {
+    return null;
+  }
 }
 
-/** Auto-updater disabled: never due. */
-export const checkIsDue = (_now = Date.now()): boolean => false;
+export const checkIsDue = (now = Date.now()): boolean => {
+  try {
+    const last = Number(localStorage.getItem(CHECK_KEY) || 0);
+    return !last || now < last || now - last >= SIX_HOURS_MS;
+  } catch {
+    return true;
+  }
+};
 
 /** "Later" keeps the pop-up away for a day. A newer version asks again at once. */
-export const later = (version: string, now = Date.now()) => localStorage.setItem('ultron.update.later', JSON.stringify([version, now]));
-export function mayAsk(_version: string, _now = Date.now()): boolean {
-  return false;
+export const later = (version: string, now = Date.now()) => {
+  try { localStorage.setItem(LATER_KEY, JSON.stringify([version, now])); } catch { /* ignore */ }
+};
+
+export function mayAsk(version: string, now = Date.now()): boolean {
+  try {
+    const raw = localStorage.getItem(LATER_KEY);
+    if (!raw) return true;
+    const [v, at] = JSON.parse(raw) as [string, number];
+    if (v !== version) return true;
+    return now < at || now - at >= DAY_MS;
+  } catch {
+    return true;
+  }
 }
 
-export function download(_u: Update, _onPercent: (n: number) => void): Promise<void> {
-  return Promise.reject(new Error('Updates are disabled in this build.'));
+export function download(u: Update, onPercent: (n: number) => void): Promise<void> {
+  const onData = new Channel<number | { percent: number }>();
+  onData.onmessage = (msg) => onPercent(typeof msg === 'number' ? msg : msg.percent);
+  return invoke('plugin:ultronupdate|get', { url: u.url, sha256: u.sha256, mb: u.mb, onData });
 }
-export const install = (): Promise<void> => Promise.reject(new Error('Updates are disabled in this build.'));
+
+export const install = (): Promise<void> => invoke('plugin:ultronupdate|install');

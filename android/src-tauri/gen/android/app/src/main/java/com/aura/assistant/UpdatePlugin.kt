@@ -60,7 +60,52 @@ class UpdatePlugin(private val activity: Activity) : Plugin(activity) {
 
     @Command
     fun get(invoke: Invoke) {
-        invoke.reject("Updates are disabled in this build.")
+        val args = invoke.parseArgs(UpdateArgs::class.java)
+        if (!UpdateRules.allowed(args.url, args.sha256)) {
+            return invoke.reject("That update link or fingerprint isn't valid.")
+        }
+        work.execute {
+            try {
+                val id = fetch(args.url, args.mb.coerceAtLeast(1)) { pct ->
+                    args.onData.send(JSObject().put("percent", pct))
+                }
+                val fd = downloads.openDownloadedFile(id) ?: throw IOException("couldn't open download")
+                val target = file
+                target.parentFile?.mkdirs()
+                val md = MessageDigest.getInstance("SHA-256")
+                ParcelFileDescriptor.AutoCloseInputStream(fd).use { raw ->
+                    DigestInputStream(raw, md).use { hashed ->
+                        target.outputStream().use { out ->
+                            val buf = ByteArray(16 * 1024)
+                            var total = 0L
+                            while (true) {
+                                val n = hashed.read(buf)
+                                if (n < 0) break
+                                total += n
+                                if (total > UpdateRules.MAX) throw IOException("file too large")
+                                out.write(buf, 0, n)
+                            }
+                        }
+                    }
+                }
+                val actual = md.digest().joinToString("") { "%02x".format(it) }
+                downloads.remove(id)
+                if (!actual.equals(args.sha256, ignoreCase = true)) {
+                    target.delete()
+                    return@execute invoke.reject("The download didn't match its SHA-256 fingerprint, so I deleted it.")
+                }
+                val mine = activity.packageManager.getPackageInfo(activity.packageName, 0)
+                if (newer(target, mine) == null) {
+                    target.delete()
+                    return@execute invoke.reject("That file isn't a newer version of Aura.")
+                }
+                invoke.resolve()
+            } catch (_: PhoneFull) {
+                invoke.reject("Not enough free space on your phone to download this update.")
+            } catch (e: Exception) {
+                invoke.reject(e.message ?: "Download failed. Try again.")
+            }
+        }
     }
 
     private class PhoneFull : IOException()
@@ -113,10 +158,22 @@ class UpdatePlugin(private val activity: Activity) : Plugin(activity) {
 
     private fun Cursor.num(column: String) = getLong(getColumnIndexOrThrow(column))
 
-    /** Auto-updater disabled in this build. */
+    /** Opens Android's installer for the verified APK sitting in private cache. */
     @Command
     fun install(invoke: Invoke) {
-        invoke.reject("Updates are disabled in this build.")
+        val mine = activity.packageManager.getPackageInfo(activity.packageName, 0)
+        val apk = file
+        if (newer(apk, mine) == null) {
+            apk.delete()
+            return invoke.reject("No verified update is ready to install.")
+        }
+        val uri = FileProvider.getUriForFile(activity, "${activity.packageName}.fileprovider", apk)
+        val intent = Intent(Intent.ACTION_VIEW).apply {
+            setDataAndType(uri, "application/vnd.android.package-archive")
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        runCatching { activity.startActivity(intent); invoke.resolve() }
+            .onFailure { invoke.reject("Allow installing apps from Aura in Android settings and tap Install again.") }
     }
 
     /** The app in that file, if it is a newer Ultron. */

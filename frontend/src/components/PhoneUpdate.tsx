@@ -120,7 +120,7 @@ export function UpdateRow({ s }: { s: UpdateState }) {
     : s.step === 'loading' ? `Downloading ${s.update?.version}, ${s.percent}%`
     : found ? `${s.update?.version} is ready for you`
     : s.step === 'newest' ? 'You have the newest version'
-    : 'Auto-updates are disabled';
+    : 'Tap to check GitHub for updates';
   return (
     <div className={`up-row ${found ? 'on' : ''}`}>
       <style>{CSS}</style>
