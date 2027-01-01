@@ -2807,7 +2807,7 @@ export function UltronPage() {
             <fieldset>
               <legend>About Aura</legend>
               <p className="jv-hint">
-                Aura — Personal AI Assistant. See LICENSE and NOTICE under Open-source licenses.
+                Aura is licensed under the Apache License 2.0.
               </p>
             </fieldset>
             <button className="jv-reset" onClick={() => (setShowSettings(false), setTour(0))}>
@@ -2934,8 +2934,8 @@ const CSS = `
 @media(max-width:720px){.jv-panel.jv-bill{padding:16px 18px}.jv-bill-ask{gap:10px}.jv-bill .jv-bill-ask h2{font-size:21px}.jv-bill-ask p{font-size:13.5px}.jv-treat{gap:12px;padding-right:0}.jv-treat svg{width:72px;height:69px}.jv-pay{gap:12px}.jv-pay>div{gap:7px}.jv-bill-ask img{width:116px;height:116px}.jv-bill-free{gap:8px;padding-top:10px}.jv-bill .jv-bill-free .jv-reset{padding:0 11px;font-size:12px}}
 .jv-bill-foot{position:sticky;bottom:-16px;margin:12px -18px -16px;padding:10px 18px 14px;background:linear-gradient(#0000,#081529 22%)}.jv-bill-foot .ph-start{width:100%;margin:0}
 .jv-pair code{user-select:all;word-break:break-all;color:var(--acc)}
-.jv-splash{position:fixed;inset:0;z-index:30;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;background:var(--bg);pointer-events:none;animation:jv-splash 2.6s ease forwards}
-.jv-splash-logo{width:92px;height:92px;object-fit:contain;border-radius:22px;display:block;filter:drop-shadow(0 0 22px color-mix(in srgb,var(--acc) 45%,transparent))}
+.jv-splash{position:fixed;inset:0;z-index:30;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:18px;background:var(--bg);pointer-events:none;animation:jv-splash 2.6s ease forwards}
+.jv-splash-logo{width:148px;height:148px;object-fit:contain;border-radius:32px;display:block;filter:drop-shadow(0 0 28px color-mix(in srgb,var(--acc) 50%,transparent))}
 .jv-splash .jv-brand{font-size:34px;text-align:center}
 .jv-splash .jv-sub{margin-top:0;text-align:center}
 .jv-splash .jv-url{text-transform:none;letter-spacing:.1em}

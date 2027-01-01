@@ -2,8 +2,6 @@ import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 
 import { ArrowLeft, AudioLines, ChevronRight, CircleHelp, ExternalLink, Heart, KeyRound, MessageSquareText, Monitor, Palette, type LucideIcon } from 'lucide-react';
 import { cloudNames, errorText, openKeyPage } from '../lib/brain';
 import { getExtrasStatus, requestAssistantRole, type AuraExtrasStatus } from '../lib/auraExtras';
-import licenseText from '../assets/legal/LICENSE.txt?raw';
-import noticeText from '../assets/legal/NOTICE.txt?raw';
 import { allowPilot, openAppInfo } from '../lib/pilot';
 import { listNativeVoices, onWebPhone, speakNative, stopNative, type NativeVoiceList, type PhoneLink } from '../lib/phone';
 import { NOTES, type Notes } from '../lib/releaseNotes';
@@ -17,8 +15,8 @@ import { UpdateRow, type UpdateState } from './PhoneUpdate';
  * Settings on the phone, laid out like Android's own: a short menu with the current value under
  * each name, every topic on its own page, and "About and help" last. The PC keeps its drawer.
  */
-export type SettingsPage = 'menu' | 'ai' | 'gemma' | 'other' | 'pc' | 'voice' | 'talk' | 'look' | 'extras' | 'support' | 'about' | 'help' | 'notes' | 'licenses';
-const PARENT: Partial<Record<SettingsPage, SettingsPage>> = { gemma: 'ai', other: 'ai', help: 'about', notes: 'about', licenses: 'about' };
+export type SettingsPage = 'menu' | 'ai' | 'gemma' | 'other' | 'pc' | 'voice' | 'talk' | 'look' | 'extras' | 'support' | 'about' | 'help' | 'notes' | 'stack';
+const PARENT: Partial<Record<SettingsPage, SettingsPage>> = { gemma: 'ai', other: 'ai', help: 'about', notes: 'about', stack: 'about' };
 /** Where "back" goes; null closes Settings. */
 export const pageBefore = (page: SettingsPage): SettingsPage | null => (page === 'menu' ? null : PARENT[page] ?? 'menu');
 
@@ -36,7 +34,7 @@ const TITLES: Record<SettingsPage, string> = {
   about: 'About and help',
   help: 'What you can say',
   notes: 'What’s new',
-  licenses: 'Open-source licenses',
+  stack: 'Tech Stack',
 };
 const LANGS: Record<Settings['lang'], string> = {
   'en-IN': 'English (India)',
@@ -317,25 +315,27 @@ export function PhoneSettings(p: Props) {
           <>
             {!web && <UpdateRow s={p.updates} />}
             <Card>
-              <Row name="Open-source licenses" now="LICENSE and NOTICE" onClick={() => go('licenses')} />
+              <Row name="Aura is licensed under the Apache License 2.0" now="Tap to view tech stack" onClick={() => go('stack')} />
             </Card>
             <Reset onReset={p.onReset} />
           </>
         )}
-        {page === 'licenses' && (
+        {page === 'stack' && (
           <>
-            <section>
-              <h3>NOTICE</h3>
-              <Card>
-                <pre className="ps-legal">{noticeText}</pre>
-              </Card>
-            </section>
-            <section>
-              <h3>LICENSE</h3>
-              <Card>
-                <pre className="ps-legal">{licenseText}</pre>
-              </Card>
-            </section>
+            <p className="jv-hint">Aura is licensed under the Apache License 2.0.</p>
+            {TECH_STACK.map(([section, items]) => (
+              <section key={section}>
+                <h3>{section}</h3>
+                <Card>
+                  {items.map(([name, detail]) => (
+                    <div key={name} className="ps-text">
+                      <b>{name}</b>
+                      <p>{detail}</p>
+                    </div>
+                  ))}
+                </Card>
+              </section>
+            ))}
           </>
         )}
         {page === 'help' && (
@@ -444,8 +444,47 @@ function Reset({ onReset }: { onReset: () => void }) {
 }
 
 function Support(_props: { supporter: Props['supporter']; onKey: Props['onKey']; onSupport: () => void }) {
-  return <p className="jv-hint">Aura — Personal AI Assistant. View LICENSE and NOTICE under Open-source licenses.</p>;
+  return <p className="jv-hint">Aura is licensed under the Apache License 2.0.</p>;
 }
+
+const TECH_STACK: [section: string, items: [name: string, detail: string][]][] = [
+  ['Languages', [
+    ['TypeScript & JavaScript', 'Frontend UI, state, voice routing, and updater logic'],
+    ['Kotlin', 'Native Android shell, plugins, Accessibility, overlays, and device APIs'],
+    ['Rust', 'Tauri 2 desktop & Android core bridge and security boundary'],
+    ['Python', 'Companion local backend architecture (FastAPI + SQLite/SQLCipher)'],
+    ['HTML, CSS & SQL', 'Interface layout, styling, and local WAL database storage'],
+  ]],
+  ['Frontend & UI', [
+    ['React 19 & Vite', 'Component UI and fast production bundling'],
+    ['Tailwind CSS & Lucide Icons', 'Glassmorphism styling and clean iconography'],
+    ['Three.js / HTML5 Canvas', 'Animated Neural orb, Web orb, floating orb, and Humanoid renderer'],
+    ['Geist Variable Font & KaTeX', 'Modern typography and math rendering'],
+    ['Vitest', 'Automated unit tests for frontend logic and components'],
+  ]],
+  ['Android & Native Shell', [
+    ['Tauri 2 Mobile', 'Cross-platform Rust + WebView2/Android WebView host'],
+    ['Android AccessibilityService', 'Screen reading, Show Numbers, tap-by-name, auto-scroll, and Pilot control'],
+    ['Android VoiceInteractionService', 'Default assistant (ROLE_ASSISTANT) integration'],
+    ['Android SpeechRecognizer & TTS', 'Voice input and multi-language speech output (EN-IN, HI, GU)'],
+    ['WindowManager Overlays & Camera2', 'Floating orb, pointer cursor, and hardware flashlight control'],
+    ['DownloadManager & FileProvider', 'Verified SHA-256 in-app APK updater'],
+    ['ZXing Core', 'Offline QR code scanning for pairing'],
+  ]],
+  ['AI & Offline Models', [
+    ['Google AI Edge LiteRT-LM', 'On-device offline LLM runtime for Android'],
+    ['Qwen 3 · 0.6B Fast & Qwen 3 · 0.6B', 'Lightweight offline text models (LiteRT-LM)'],
+    ['Qwen 2.5 · 1.5B', 'Balanced offline text model (LiteRT-LM)'],
+    ['Gemma 4 · E2B', 'Offline multimodal model (text + vision, LiteRT-LM)'],
+    ['Optional Cloud Providers', 'OpenRouter, NVIDIA, Google Gemini, Anthropic Claude, OpenAI, and custom OpenAI-compatible APIs (user keys only)'],
+    ['Custom Neural TTS Client', 'Optional local Kokoro / Piper / Chatterbox HTTP speech server'],
+  ]],
+  ['Security & Storage', [
+    ['SQLite (WAL mode)', 'On-device structured memory and activity journal with secret blocking'],
+    ['Android Keystore / Encrypted Prefs', 'Local secret protection (no API keys committed to code)'],
+    ['Safety Floor & Taint Guard', 'Single-use human confirmation tokens, password/OTP blocking, and prompt-injection filtering'],
+  ]],
+];
 
 const FEATURE_VOICE_GUIDE: [name: string, what: string, say: string][] = [
   ['Floating Aura orb', 'Shows or hides the floating orb over other apps.', 'Turn on floating orb / Turn off floating orb'],
@@ -491,7 +530,6 @@ const CSS = `
 .ps input[type=radio]{flex:none;width:24px;height:24px;margin:0;accent-color:var(--acc)}
 .ps-text{padding:16px 18px;font-size:16px;line-height:1.45}.ps-text b{font-size:17px}
 .ps-text p{margin:4px 0 0;color:var(--muted);text-wrap:pretty}.ps-text q{display:block;margin-top:8px;color:var(--text)}
-.ps-legal{margin:0;padding:14px 16px;max-height:52dvh;overflow:auto;white-space:pre-wrap;word-break:break-word;font:12px/1.45 ui-monospace,Consolas,monospace;color:var(--muted)}
 .ps h3{display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 12px;margin:0 0 10px;font:500 18px/1.3 "Geist Variable",sans-serif;color:var(--text)}
 .ps h3 small{margin:0}
 .ps form,.ps-ask{display:flex;flex-direction:column;gap:14px}.ps-ask p{margin:0;font-size:16px;line-height:1.45;color:var(--text)}

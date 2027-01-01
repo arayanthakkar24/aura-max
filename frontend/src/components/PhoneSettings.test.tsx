@@ -54,12 +54,13 @@ it('keeps every setting reachable', () => {
     ['talk', ['ADHD mode'], linked],
     ['look', ['Neural orb', 'Web orb', 'Humanoid', 'aria-label="Violet"']],
     ['extras', ['Default assistant', 'Open Accessibility', 'Open App info', 'Floating Aura orb', 'Show Numbers', 'Auto-Skip Ads', 'Auto-Scroll', 'Reels / Shorts Pilot', 'Pointer cursor', 'Macros', 'Memory DB', 'Briefing', 'File &amp; photo pickers', 'Read screen text', 'Voice hardware check', 'Custom neural TTS server', 'Say']],
-    ['about', ['Check for updates', 'Open-source licenses', 'Reset settings']],
-    ['licenses', ['Apache License', 'DeepX Jarvis']],
+    ['about', ['Check for updates', 'Aura is licensed under the Apache License 2.0', 'Reset settings']],
+    ['stack', ['TypeScript', 'Kotlin', 'Rust', 'Python', 'React', 'Tauri 2', 'LiteRT-LM', 'Qwen 3', 'Gemma 4', 'SQLite']],
   ];
   for (const [page, texts, more] of on) for (const t of texts) expect(html(page, more), page).toContain(t);
   expect(html('talk')).not.toContain('ADHD');
-  expect(html('about')).not.toMatch(/modified version of OpenUltron/i);
+  expect(html('about')).not.toMatch(/ultron|deepx|jarvis/i);
+  expect(html('stack')).not.toMatch(/ultron|deepx|jarvis/i);
   expect(html('extras')).not.toContain('role="switch"');
 });
 

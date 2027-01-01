@@ -1055,7 +1055,7 @@ export function SettingsPage() {
                 Part of Intelligence Per Watt, a research initiative at Stanford SAIL.
               </p>
               <div className="flex gap-3 mt-3 text-xs">
-                Aura — Personal AI Assistant. See LICENSE and NOTICE under Open-source licenses.
+                Aura is licensed under the Apache License 2.0.
               </div>
             </div>
           </Section>
