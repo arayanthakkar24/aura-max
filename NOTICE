@@ -90,3 +90,8 @@ Files adapted from DeepX Jarvis:
 - `app/src/main/java/ai/skydive/agent/capabilities/MacroHub.kt` -> `MacroHub.kt`
 - `app/src/main/java/ai/skydive/agent/core/JarvisBrainMemoryDb.kt` & `ActivityJournal.kt` -> `AuraMemoryDb.kt`
 - `app/src/main/java/ai/skydive/agent/brain/LiveTemporalContext.kt`, `LiveHeadlines.kt`, `SharedTextSummary.kt` -> `BriefingContext.kt`
+- `app/src/main/java/ai/skydive/agent/agent/MediaAndFileHub.kt` & `capabilities/FileOpsHub.kt` -> `MediaFileTools.kt`
+- `app/src/main/java/ai/skydive/agent/education/VisualLessonEngine.kt` -> `VisualLessonCards.kt`
+- `app/src/main/java/ai/skydive/agent/vision/LiveScreenMemoryEngine.kt` -> `LiveScreenMemory.kt`
+- `app/src/main/java/ai/skydive/agent/voice/BargeInVadEngine.kt` & `JarvisLoudAudioEngine.kt` -> `LiveVoiceSession.kt`
+- `app/src/main/java/ai/skydive/agent/voice/LocalNeuralTtsClient.kt` -> `LocalNeuralTtsClient.kt`

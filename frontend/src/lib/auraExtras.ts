@@ -184,3 +184,38 @@ export const summarizeSharedText = (text: string) =>
   onNativePhone()
     ? invoke<{ summary: string }>('plugin:auraextras|summarizeText', { target: '', text }).then((r) => r.summary, () => '')
     : Promise.resolve('');
+
+export const openDocumentPicker = () =>
+  onNativePhone()
+    ? invoke<{ ok: boolean; said: string }>('plugin:auraextras|openDocumentPicker').then((r) => r.said, () => 'Unable to open file picker.')
+    : Promise.resolve('Available in the Android app.');
+
+export const openPhotoPicker = () =>
+  onNativePhone()
+    ? invoke<{ ok: boolean; said: string }>('plugin:auraextras|openPhotoPicker').then((r) => r.said, () => 'Unable to open photo picker.')
+    : Promise.resolve('Available in the Android app.');
+
+export const getOcrStatus = () =>
+  onNativePhone()
+    ? invoke<{ accessibilityTextReady: boolean; mlKitBundled: boolean; supportedScripts: string; note: string }>('plugin:auraextras|ocrStatus').catch(() => null)
+    : Promise.resolve(null);
+
+export const readScreenText = () =>
+  onNativePhone()
+    ? invoke<{ ok: boolean; text: string }>('plugin:auraextras|readScreenText').then((r) => r.text, () => 'Enable Aura Pilot in Accessibility first.')
+    : Promise.resolve('Available in the Android app.');
+
+export const getLiveVoiceCapabilities = () =>
+  onNativePhone()
+    ? invoke<{ aecAvailable: boolean; nsAvailable: boolean; agcAvailable: boolean; sampleRateHz: number }>('plugin:auraextras|liveVoiceCapabilities').catch(() => null)
+    : Promise.resolve(null);
+
+export const setNeuralTtsServer = (url: string, voiceId = 'default') =>
+  onNativePhone()
+    ? invoke<{ ok: boolean; said: string }>('plugin:auraextras|setNeuralTtsServer', { url, voiceId }).catch(() => ({ ok: false, said: 'Failed to save server.' }))
+    : Promise.resolve({ ok: false, said: 'Available in the Android app.' });
+
+export const checkNeuralTtsServer = () =>
+  onNativePhone()
+    ? invoke<{ url: string; reachable: boolean }>('plugin:auraextras|checkNeuralTtsServer').catch(() => ({ url: '', reachable: false }))
+    : Promise.resolve({ url: '', reachable: false });

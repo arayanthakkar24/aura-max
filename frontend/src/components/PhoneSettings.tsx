@@ -2,13 +2,19 @@ import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 
 import { ArrowLeft, AudioLines, ChevronRight, CircleHelp, ExternalLink, Heart, KeyRound, MessageSquareText, Monitor, Palette, type LucideIcon } from 'lucide-react';
 import { cloudNames, errorText, openKeyPage } from '../lib/brain';
 import {
+  checkNeuralTtsServer,
   getBriefing,
   getDeviceState,
   getExtrasStatus,
   getHeadlines,
+  getLiveVoiceCapabilities,
+  getOcrStatus,
   hideCursor,
   listFacts,
   moveCursor,
+  openDocumentPicker,
+  openPhotoPicker,
+  readScreenText,
   requestAssistantRole,
   runMacro,
   setAutoScroll,
@@ -195,6 +201,11 @@ export function PhoneSettings(p: Props) {
               <Row name="Flashlight" now={extras?.torchOn ? 'On — tap to turn off' : 'Off — tap to toggle'} onClick={() => void toggleTorch().then((r) => (setExtrasNote(r.said), getExtrasStatus().then(setExtras)))} />
               <Row name="Split screen" now="Toggle Android split-screen mode" onClick={() => void windowAction('split_screen').then(setExtrasNote)} />
               <Row name="Device status" now="Battery, Wi-Fi, volume and free storage" onClick={() => void getDeviceState().then((d) => setExtrasNote(d ? `Battery ${d.batteryPercent}%${d.charging ? ' (charging)' : ''}, ${d.wifi ? 'Wi-Fi' : d.connected ? 'Mobile data' : 'Offline'}, Volume ${d.volumePercent}%, Free ${d.freeStorageGb} GB.` : 'Unable to read device state.'))} />
+              <Row name="File & Photo picker" now="Zero-permission system document picker" onClick={() => void openDocumentPicker().then(setExtrasNote)} />
+              <Row name="Pick a photo" now="Open Android photo picker safely" onClick={() => void openPhotoPicker().then(setExtrasNote)} />
+              <Row name="Read screen text (OCR adapter)" now="Uses Accessibility tree (ML Kit not bundled)" onClick={() => void Promise.all([getOcrStatus(), readScreenText()]).then(([st, txt]) => setExtrasNote(st && !st.mlKitBundled ? `${txt}\n\nNote: ${st.note}` : txt))} />
+              <Row name="Live voice hardware check" now="Check echo cancel, noise suppress & AGC" onClick={() => void getLiveVoiceCapabilities().then((c) => setExtrasNote(c ? `16 kHz · AEC: ${c.aecAvailable ? 'Yes' : 'No'} · NS: ${c.nsAvailable ? 'Yes' : 'No'} · AGC: ${c.agcAvailable ? 'Yes' : 'No'}` : 'Unable to query audio hardware.'))} />
+              <Row name="Custom neural TTS server" now="Check optional Kokoro / Piper / Chatterbox server" onClick={() => void checkNeuralTtsServer().then((r) => setExtrasNote(r.url ? (r.reachable ? `Connected: ${r.url}` : `Offline: ${r.url}`) : 'No custom TTS server URL configured.'))} />
             </Card>
             <p className="jv-hint">Safety Floor active: passwords, PINs, OTPs, and card details are blocked. Send, call, pay, delete, and post always ask for your Yes first.{extras?.mistakeRules ? ` (${extras.mistakeRules} mistake rule${extras.mistakeRules === 1 ? '' : 's'} saved.)` : ''}</p>
             {extrasNote && <p style={{ padding: '0 4px', opacity: 0.85, fontSize: 13 }} role="status">{extrasNote}</p>}

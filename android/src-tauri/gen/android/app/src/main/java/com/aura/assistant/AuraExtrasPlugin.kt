@@ -89,7 +89,13 @@ class ReelsArgs {
     var intervalSec: Int = 15
 }
 
-/** Tauri bridge exposing kept Android features (A1/A2/A3) and Batch 1–3 phone control helpers. */
+@InvokeArg
+class TtsServerArgs {
+    var url: String = ""
+    var voiceId: String = "default"
+}
+
+/** Tauri bridge exposing kept Android features (A1/A2/A3) and Batch 1–4 phone control helpers. */
 @TauriPlugin
 class AuraExtrasPlugin(private val activity: Activity) : Plugin(activity) {
     private val work = Executors.newSingleThreadExecutor()
@@ -383,6 +389,92 @@ class AuraExtrasPlugin(private val activity: Activity) : Plugin(activity) {
     fun summarizeText(invoke: Invoke) {
         val text = invoke.parseArgs(DraftArgs::class.java).text
         invoke.resolve(JSObject().apply { put("summary", BriefingContext.summarizeText(text)) })
+    }
+
+    @Command
+    fun openDocumentPicker(invoke: Invoke) {
+        val (ok, said) = MediaFileTools.openDocumentPicker(activity, "*/*")
+        invoke.resolve(JSObject().apply { put("ok", ok); put("said", said) })
+    }
+
+    @Command
+    fun openPhotoPicker(invoke: Invoke) {
+        val (ok, said) = MediaFileTools.openPhotoPicker(activity)
+        invoke.resolve(JSObject().apply { put("ok", ok); put("said", said) })
+    }
+
+    @Command
+    fun openDownloads(invoke: Invoke) {
+        val (ok, said) = MediaFileTools.openDownloads(activity)
+        invoke.resolve(JSObject().apply { put("ok", ok); put("said", said) })
+    }
+
+    @Command
+    fun copySafe(invoke: Invoke) {
+        val text = invoke.parseArgs(DraftArgs::class.java).text
+        val (ok, said) = MediaFileTools.copySafe(activity, text)
+        invoke.resolve(JSObject().apply { put("ok", ok); put("said", said) })
+    }
+
+    @Command
+    fun createLessonTable(invoke: Invoke) {
+        val n = invoke.parseArgs(NumberArgs::class.java).number.coerceIn(1, 100)
+        val lesson = VisualLessonCards.createTable(n)
+        invoke.resolve(JSObject().apply { put("lesson", VisualLessonCards.toJson(lesson)) })
+    }
+
+    @Command
+    fun captureScreenMemory(invoke: Invoke) {
+        val snap = LiveScreenMemory.captureFromActiveScreen(activity)
+        invoke.resolve(JSObject().apply { put("snapshot", LiveScreenMemory.toJson(snap)) })
+    }
+
+    @Command
+    fun ocrStatus(invoke: Invoke) {
+        val s = OcrBridge.status()
+        invoke.resolve(
+            JSObject().apply {
+                put("accessibilityTextReady", s.optBoolean("accessibilityTextReady"))
+                put("mlKitBundled", s.optBoolean("mlKitBundled"))
+                put("supportedScripts", s.optString("supportedScripts"))
+                put("note", s.optString("note"))
+            },
+        )
+    }
+
+    @Command
+    fun readScreenText(invoke: Invoke) {
+        val (ok, text) = OcrBridge.readScreenText(activity)
+        invoke.resolve(JSObject().apply { put("ok", ok); put("text", text) })
+    }
+
+    @Command
+    fun liveVoiceCapabilities(invoke: Invoke) {
+        val c = LiveVoiceSession.capabilities(activity)
+        invoke.resolve(
+            JSObject().apply {
+                put("aecAvailable", c.optBoolean("aecAvailable"))
+                put("nsAvailable", c.optBoolean("nsAvailable"))
+                put("agcAvailable", c.optBoolean("agcAvailable"))
+                put("sampleRateHz", c.optInt("sampleRateHz"))
+            },
+        )
+    }
+
+    @Command
+    fun setNeuralTtsServer(invoke: Invoke) {
+        val a = invoke.parseArgs(TtsServerArgs::class.java)
+        val (ok, said) = LocalNeuralTtsClient.saveConfig(activity, a.url, a.voiceId)
+        invoke.resolve(JSObject().apply { put("ok", ok); put("said", said) })
+    }
+
+    @Command
+    fun checkNeuralTtsServer(invoke: Invoke) {
+        val url = LocalNeuralTtsClient.getServerUrl(activity)
+        work.execute {
+            val ok = LocalNeuralTtsClient.isReachable(url)
+            invoke.resolve(JSObject().apply { put("url", url); put("reachable", ok) })
+        }
     }
 
     @Command
