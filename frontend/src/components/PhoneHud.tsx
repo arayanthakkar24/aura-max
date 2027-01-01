@@ -4,7 +4,7 @@ import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'rea
 import { ArrowUp, Camera, Crosshair, GraduationCap, MessageSquareText, Mic, Orbit, Pencil, PersonStanding, Play, Plus, Settings2, Square, Trash2, X } from 'lucide-react';
 import { MAIN, type Chats } from '../lib/chats';
 import { onNativePhone } from '../lib/phone';
-import { allowPilot } from '../lib/pilot';
+import { allowPilot, openAppInfo } from '../lib/pilot';
 import { lessons, unlearn, type Lesson } from '../lib/teach';
 
 /**
@@ -265,14 +265,15 @@ export function PilotAbout({ state, onRun }: { state: PilotCard; onRun: (task: s
   if (state === 'off')
     return (
       <div className="ph-about">
-        <p>To use Pilot, allow it once: in Android’s Accessibility settings, open <b>Aura Pilot</b> and switch it on. Then come back here.</p>
-        <p>Already on, or does Android say it’s malfunctioning? Switch it off and on again.</p>
-        <p>Is it greyed out? Aura’s App info in Android settings, tap the three dots, then “Allow restricted settings”.</p>
+        <p><b>3-step unlock (Android 13–16):</b></p>
+        <p>1. Tap <b>Open Accessibility</b>, open <b>Aura Pilot</b> and toggle it once. If Android shows “Restricted setting” or “App was denied access”, tap OK.</p>
+        <p>2. Tap <b>Open App info</b> → tap <b>⋮</b> (top right) → <b>Allow restricted settings</b> and confirm PIN/fingerprint.</p>
+        <p>3. Go back to Accessibility (on Oppo/Realme/OnePlus: Additional settings → Accessibility → Downloaded apps) and turn <b>Aura Pilot</b> ON.</p>
       </div>
     );
   return (
     <div className="ph-about">
-      <p>Pilot sends the words on your screen to the AI you chose. It asks before it sends, buys or deletes, never types passwords, and stays out of banking apps. Stop it with STOP.</p>
+      <p>Pilot sends the words on your screen (with passwords/OTPs redacted) to the AI you chose. It always asks before send, call, pay, delete or post. Stop it with STOP.</p>
       <Lessons onRun={onRun} />
     </div>
   );
@@ -280,7 +281,10 @@ export function PilotAbout({ state, onRun }: { state: PilotCard; onRun: (task: s
 export function PilotButton({ state, onStart }: { state: PilotCard; onStart: () => void }) {
   if (state === 'old') return null;
   return state === 'off' ? (
-    <button className="ph-start" onClick={() => void allowPilot()}>Open Android settings</button>
+    <div style={{ display: 'flex', gap: 8, width: '100%' }}>
+      <button className="ph-start" style={{ flex: 1 }} onClick={() => void allowPilot()}>1. Open Accessibility</button>
+      <button className="ph-start" style={{ flex: 1, opacity: 0.9 }} onClick={() => void openAppInfo()}>2. Open App info</button>
+    </div>
   ) : (
     <button className="ph-start" onClick={onStart}>Start Pilot</button>
   );

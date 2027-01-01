@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { ArrowLeft, AudioLines, ChevronRight, CircleHelp, ExternalLink, Heart, KeyRound, MessageSquareText, Monitor, Palette, type LucideIcon } from 'lucide-react';
 import { cloudNames, errorText, openKeyPage } from '../lib/brain';
-import { getExtrasStatus, getNotificationSummary, openNotificationSettings, requestAssistantRole, setFloatingOrb, toggleShowNumbers, type AuraExtrasStatus } from '../lib/auraExtras';
+import { getExtrasStatus, requestAssistantRole, setFloatingOrb, toggleShowNumbers, type AuraExtrasStatus } from '../lib/auraExtras';
+import { allowPilot, openAppInfo } from '../lib/pilot';
 import { listNativeVoices, onWebPhone, speakNative, stopNative, type NativeVoiceList, type PhoneLink } from '../lib/phone';
 import { NOTES, type Notes } from '../lib/releaseNotes';
 import type { License } from '../lib/license';
@@ -129,7 +130,7 @@ export function PhoneSettings(p: Props) {
               <Row icon={AudioLines} name="Voice and language" now={`${voiceName}, ${LANGS[s.lang]}`} onClick={() => go('voice')} />
               <Row icon={MessageSquareText} name="Conversation" now={`${s.replyStyle === 'short' ? 'Short' : 'Detailed'} replies${s.callMe ? `, calls you ${s.callMe}` : ''}`} onClick={() => go('talk')} />
               <Row icon={Palette} name="Look and theme" now={`${LOOKS.find(([l]) => l === lookOf(s))?.[1]}, ${p.accents[s.accent].label}`} onClick={() => go('look')} />
-              {!web && <Row name="Android features" now={extras?.orbRunning ? 'Floating orb active' : extras?.defaultAssistant ? 'Default assistant' : 'Orb, Assistant, Show Numbers, Notifications'} onClick={() => go('extras')} />}
+              {!web && <Row name="Android features" now={extras?.orbRunning ? 'Floating orb active' : extras?.defaultAssistant ? 'Default assistant' : 'Assistant, Floating orb, Show Numbers'} onClick={() => go('extras')} />}
             </Card>
             <Card>
               <Row icon={CircleHelp} name="About and help" now={web ? 'What you can say, privacy' : found ? `Version ${found} is ready for you` : `Version ${version}`} dot={!!found} onClick={() => go('about')} />
@@ -153,11 +154,14 @@ export function PhoneSettings(p: Props) {
           <>
             <Card>
               <Row name="Default assistant (ROLE_ASSISTANT)" now={extras?.defaultAssistant ? 'Active' : 'Tap to set Aura as default'} onClick={() => void requestAssistantRole()} />
-              <Row name="Floating Aura orb" now={extras?.orbRunning ? 'Running — tap to hide' : extras?.overlayAllowed ? 'Off — tap to show' : 'Permission required'} onClick={() => void setFloatingOrb(!extras?.orbRunning, p.accents[s.accent].c).then(() => getExtrasStatus().then(setExtras))} />
+              <Row name="Floating Aura orb" now={extras?.orbRunning ? 'Running — tap to hide' : extras?.overlayAllowed ? 'Off — tap to show' : 'Permission required'} onClick={() => void setFloatingOrb(!extras?.orbRunning, p.accents[s.accent].c, s.orb).then(() => getExtrasStatus().then(setExtras))} />
               <Row name="Show Numbers overlay" now={extras?.pilotReady ? 'Accessibility ready — tap to toggle' : 'Enable Aura Pilot in Accessibility first'} onClick={() => void toggleShowNumbers().then((r) => setExtrasNote(r ? (r.on ? 'Show Numbers turned on.' : 'Show Numbers turned off.') : 'Enable Aura Pilot in Android Accessibility settings first.'))} />
-              <Row name="Notification intelligence" now={extras?.notificationsConnected ? `Connected (${extras.notificationCount} captured)` : 'Tap to enable Notification Access'} onClick={() => void openNotificationSettings()} />
-              <Row name="Summarize notifications" now="Read a redacted summary of recent alerts" onClick={() => void getNotificationSummary().then(setExtrasNote)} />
             </Card>
+            <Card>
+              <Row name="1. Open Accessibility (Aura Pilot)" now={extras?.pilotReady ? 'Enabled and running' : 'Off — tap to enable (auto-hides floating orb)'} onClick={() => void allowPilot()} />
+              <Row name="2. Open App info (Android 13–16 unlock)" now="Tap ⋮ → Allow restricted settings if blocked" onClick={() => void openAppInfo()} />
+            </Card>
+            <p className="jv-hint">Safety Floor active: passwords, PINs, OTPs, and card details are blocked. Send, call, pay, delete, and post always ask for your Yes first.{extras?.mistakeRules ? ` (${extras.mistakeRules} mistake rule${extras.mistakeRules === 1 ? '' : 's'} saved.)` : ''}</p>
             {extrasNote && <p style={{ padding: '0 4px', opacity: 0.85, fontSize: 13 }} role="status">{extrasNote}</p>}
           </>
         )}

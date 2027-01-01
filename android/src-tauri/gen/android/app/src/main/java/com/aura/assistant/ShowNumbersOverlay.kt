@@ -8,21 +8,26 @@ import android.graphics.Rect
 import android.graphics.RectF
 import android.view.View
 
-data class NumberedTarget(val number: Int, val label: String, val bounds: Rect)
+data class NumberedTarget(val number: Int, val label: String, val bounds: Rect, val windowId: Int = -1)
 
-/** Readable numbered badges over actionable Accessibility nodes matching the HUD style. */
+/** Readable numbered badges over actionable Accessibility nodes tinted with Aura's active accent color. */
 class ShowNumbersView(context: Context) : View(context) {
     private var targets: List<NumberedTarget> = emptyList()
     private val targetRect = RectF()
     private val badgeRect = RectF()
 
-    private val boxPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#E6140808"); style = Paint.Style.FILL }
-    private val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#FF3A3A"); style = Paint.Style.STROKE; strokeWidth = 3f }
+    private val boxPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#E60B1220"); style = Paint.Style.FILL }
+    private val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#FF4FA3"); style = Paint.Style.STROKE; strokeWidth = 3f }
     private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.WHITE
         textSize = 14f * context.resources.displayMetrics.density
         textAlign = Paint.Align.CENTER
         isFakeBoldText = true
+    }
+
+    fun setAccent(hex: String) {
+        strokePaint.color = runCatching { Color.parseColor(hex) }.getOrDefault(Color.parseColor("#FF4FA3"))
+        invalidate()
     }
 
     fun updateTargets(list: List<NumberedTarget>) {

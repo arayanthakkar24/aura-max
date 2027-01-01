@@ -129,13 +129,12 @@ press enter"""
             names[at].isNotBlank() && names.count { it == names[at] } == 1 -> null to "use its name: click \"${names[at]}\""
             else -> at to ""
         }
-        val want = name.trim().lowercase()
-        val hits = names.indices.filter { names[it].trim().lowercase() == want }.ifEmpty { names.indices.filter { want.length >= 4 && names[it].trim().lowercase().startsWith(want) } }
+        val hits = VisibleVoiceTap.bestIndices(names, name)
         return when {
             hits.isEmpty() -> null to "there is no \"$name\" on this screen"
             hits.size == 1 -> hits[0] to ""
             at in hits -> at to ""
-            else -> null to "${hits.size} are called that: ${hits.take(5).joinToString { "click #${it + 1} \"$name\"" }}"
+            else -> null to "${hits.size} items match \"$name\": say show numbers or use ${hits.take(5).joinToString { "click #${it + 1} \"$name\"" }}"
         }
     }
 

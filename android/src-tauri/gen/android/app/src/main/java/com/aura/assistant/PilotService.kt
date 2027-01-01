@@ -74,6 +74,8 @@ class PilotService : AccessibilityService() {
 
     @Volatile private var numbersVisible = false
     private var numbersView: ShowNumbersView? = null
+    @Volatile private var numberedEpoch: ScreenReliability.TreeEpoch? = null
+    @Volatile private var numberedTargets: List<Pair<NumberedTarget, Item>> = emptyList()
 
     fun toggleShowNumbers(): Boolean {
         if (numbersVisible) { hideNumbers(); return false }
@@ -96,27 +98,83 @@ class PilotService : AccessibilityService() {
                 runCatching { manager.addView(view, lp) }
                 numbersView = view
             }
+            numbersView?.setAccent(FloatingOrbService.currentAccentHex)
             numbersVisible = true
             val screen = runCatching { readOnce() }.getOrNull()
             if (screen != null) {
-                val targets = screen.items.mapIndexedNotNull { i, item ->
+                val pairs = ArrayList<Pair<NumberedTarget, Item>>()
+                for (item in screen.items.take(48)) {
+                    if (SafetyGuard.isSecureOrPasswordNode(item.node)) continue
                     val r = Rect().also { item.node.getBoundsInScreen(it) }
-                    if (r.isEmpty) null else NumberedTarget(i + 1, item.label, r)
+                    if (!r.isEmpty) {
+                        pairs.add(NumberedTarget(pairs.size + 1, item.label, r, item.node.windowId) to item)
+                    }
                 }
-                numbersView?.updateTargets(targets)
+                numberedTargets = pairs
+                numberedEpoch = ScreenReliability.makeEpoch(screen.pkg, active() ?: -1, screen.items.map { it.label })
+                numbersView?.updateTargets(pairs.map { it.first })
             }
         }
     }
 
     fun hideNumbers() {
         numbersVisible = false
+        numberedEpoch = null
+        numberedTargets = emptyList()
         main.post {
             numbersView?.let { runCatching { getSystemService(WindowManager::class.java).removeView(it) } }
             numbersView = null
         }
     }
 
-    override fun onServiceConnected() { on = this }
+    /** D3: Safely tap a numbered badge from Show Numbers after freshness & safety checks. */
+    fun tapNumber(number: Int): String {
+        val epoch = numberedEpoch ?: return "Say show numbers first."
+        val pair = numberedTargets.firstOrNull { it.first.number == number } ?: return "There is no number $number."
+        val currentPkg = rootInActiveWindow?.packageName?.toString().orEmpty()
+        if (!ScreenReliability.isEpochFresh(epoch, currentPkg, active() ?: -1)) {
+            hideNumbers()
+            return "The screen changed. Say show numbers again."
+        }
+        val (badge, item) = pair
+        guard(item.pkg)
+        if (SafetyGuard.isSecureOrPasswordNode(item.node)) return "That's a password field. Please tap it yourself."
+        if (!ScreenReliability.stillValidForTap(item.node, badge.bounds, badge.windowId)) {
+            hideNumbers()
+            return "That control moved. Say show numbers again."
+        }
+        hideNumbers()
+        return runCatching {
+            val screen = readOnce()
+            if (click(item, screen)) "Tapped number $number." else "The tap didn't work."
+        }.getOrElse { e -> e.message ?: "Stopped." }
+    }
+
+    /** D2: Universal tap by name using EN/HI/GU cross-script matching & strict tie rejection. */
+    fun tapByName(name: String): String {
+        val screen = runCatching { readOnce() }.getOrElse { return it.message ?: "Stopped." }
+        if (screen.items.isEmpty()) return "I can't see any buttons on this screen."
+        val labels = screen.items.map { it.label.ifEmpty { codeName(it.node) } }
+        val hits = VisibleVoiceTap.bestIndices(labels, name) { idx, lbl ->
+            val it = screen.items[idx]
+            MistakeRuleEngine.scoreAdjustment(it.pkg, lbl, codeName(it.node), name)
+        }
+        if (hits.isEmpty()) return "There is no \"$name\" on this screen."
+        if (hits.size > 1) {
+            showNumbers()
+            return "Several items match \"$name\". I showed numbers — say tap number."
+        }
+        val item = screen.items[hits[0]]
+        if (SafetyGuard.isSecureOrPasswordNode(item.node)) return "That's a password field. Please tap it yourself."
+        return runCatching {
+            if (click(item, screen)) "Tapped \"${SafetyGuard.redactSecrets(item.label.ifEmpty { name })}\"." else "The tap didn't work."
+        }.getOrElse { e -> e.message ?: "Stopped." }
+    }
+
+    override fun onServiceConnected() {
+        on = this
+        MistakeRuleEngine.init(this)
+    }
     override fun onUnbind(intent: Intent?): Boolean { on = null; halt("Pilot was switched off."); return super.onUnbind(intent) }
     override fun onInterrupt() = halt("Android stopped me.")
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
@@ -603,7 +661,10 @@ class PilotService : AccessibilityService() {
                 return if (did.isEmpty() && screen.pkg.isEmpty()) "Android isn't showing me your screen. In its Accessibility settings, switch Aura Pilot off and on again."
                 else "I can't see this screen, Android keeps it private. Please do this part yourself."
             show("Thinking", listOf("STOP"))
-            val reply = ask(routes, "Request: $request\n\nDone so far:\n${did.takeLast(12).joinToString("\n").ifEmpty { "(nothing yet)" }}\n\nScreen now:\n${screen.text}")
+            val learnedRules = MistakeRuleEngine.formatRulesForPrompt(screen.pkg)
+            val safeScreen = SafetyGuard.sanitizeAndWrapUntrustedScreenText(screen.text, screen.pkg)
+            val ruleBlock = if (learnedRules.isNotEmpty()) "\n\n$learnedRules" else ""
+            val reply = ask(routes, "Request: $request\n\nDone so far:\n${did.takeLast(12).joinToString("\n").ifEmpty { "(nothing yet)" }}$ruleBlock\n\nScreen now:\n$safeScreen")
             if (BuildConfig.DEBUG) android.util.Log.d("AuraPilot", "SCREEN\n${screen.text}\nREPLY\n$reply") // never in a release: screens hold personal text
             var acted = false
             for (line in PilotRules.commands(reply)) {
@@ -627,19 +688,33 @@ class PilotService : AccessibilityService() {
                 if (same >= 3 && did.last().endsWith(OPEN_ALREADY)) return "${step.text} is open. Tell me if there's more to do."
                 if (same >= 3) return "I tried ${line.trim().take(40)} three times and nothing changed, so I stopped."
                 show("Step: ${line.trim().take(48)}", listOf("STOP"))
-                val beforeScreen = screen.text
+                val beforeEpoch = ScreenReliability.makeEpoch(screen.pkg, active() ?: -1, screen.items.map { it.label })
+                val targetItem = if (step.cmd == "click") {
+                    val labels = screen.items.map { SafetyGuard.redactSecrets(it.label.ifEmpty { codeName(it.node) }) }
+                    val (idx, _) = PilotRules.pick(labels, step.id, step.text)
+                    idx?.let { screen.items[it] }
+                } else null
+                if (targetItem != null) {
+                    MistakeRuleEngine.recordAction(targetItem.pkg, request, targetItem.label, codeName(targetItem.node), beforeEpoch.fingerprint)
+                }
                 var result = act(step, screen)
                 settle()
-                // Verify the screen changed; retry once if an action failed or changed nothing
-                if (step.cmd in setOf("click", "scroll", "press", "open") && (result.contains("didn't work") || result.contains("failed"))) {
+                // Retry once only on non-sensitive failed steps (never silently retry send/call/pay/delete/post)
+                val safeToRetry = step.cmd in setOf("scroll", "press", "open") ||
+                    (step.cmd == "click" && targetItem != null && !SafetyGuard.isSensitiveTarget(targetItem.label))
+                if (safeToRetry && (result.contains("didn't work") || result.contains("failed"))) {
                     show("Retrying: ${line.trim().take(40)}", listOf("STOP"))
                     SystemClock.sleep(500)
                     result = act(step, screen)
                     settle()
                 }
                 val after = read()
-                val changed = after.text != beforeScreen
-                val statusTag = if (!changed && step.cmd == "click") " (screen unchanged)" else ""
+                val afterEpoch = ScreenReliability.makeEpoch(after.pkg, active() ?: -1, after.items.map { it.label })
+                val outcome = ScreenReliability.verifyOutcome(beforeEpoch, afterEpoch)
+                if (targetItem != null && step.cmd == "click") {
+                    MistakeRuleEngine.markIfNoOp(targetItem.pkg, targetItem.label, codeName(targetItem.node), beforeEpoch.fingerprint, afterEpoch.fingerprint)
+                }
+                val statusTag = if (!outcome.changed && step.cmd == "click") " (screen unchanged)" else ""
                 did.add("${line.trim().take(120)} -> $result$statusTag")
                 acted = true
                 if (step.cmd == "type" || step.cmd == "wait") continue
@@ -840,23 +915,39 @@ class PilotService : AccessibilityService() {
         }
     }
 
-    /** Taps it, after your Yes if that could send, buy or delete something. */
+    /** Taps it only after D16 SafetyGuard checks and a single-use human token for send/call/pay/delete/post. */
     private fun click(item: Item, screen: Screen): Boolean {
         val n = item.node
-        if (n.isPassword) throw Stopped("That's a password box. Please fill it in yourself.")
+        if (SafetyGuard.isSecureOrPasswordNode(n)) throw Stopped("That's a password, PIN, or OTP box. Please fill it in yourself.")
+        val boundsBefore = Rect().also { n.getBoundsInScreen(it) }
+        val winBefore = n.windowId
         val label = own(n).ifEmpty { inside(n) } // as it reads now, not as it did before
         val drafted = screen.items.any { it.node.isEditable && it.node.refresh() && !it.node.isShowingHintText && !it.node.text.isNullOrBlank() && !PilotRules.enterIsSafe(it.label, codeName(it.node)) }
-        if (!n.isEditable && PilotRules.risky(label, codeName(n), drafted)) {
+        val needsConfirm = !n.isEditable && (PilotRules.risky(label, codeName(n), drafted) || SafetyGuard.isSensitiveTarget(label))
+        val assessment = SafetyGuard.evaluateAction(
+            toolName = "tap",
+            targetLabel = if (needsConfirm) label.ifEmpty { "send" } else "",
+            targetIsPasswordField = false,
+            humanApprovalToken = null,
+        )
+        if (assessment.decision == SafetyGuard.GateDecision.HARD_DENY) throw Stopped(assessment.reason)
+        if (needsConfirm || assessment.decision == SafetyGuard.GateDecision.REQUIRE_HUMAN_CONFIRMATION) {
             if (!yes("Tap \"${label.ifEmpty { "a button with no name" }}\" in ${appName(item.pkg)}?${if (item.near.isEmpty()) "" else " It's next to \"${item.near.replace("\n", ", ")}\"."}")) throw Stopped("Okay, I didn't do it.")
-            // A list reuses its rows: after your Yes, this must still be the one I asked about.
+            val token = SafetyGuard.mintHumanApprovalToken()
+            val approved = SafetyGuard.evaluateAction(toolName = "tap", targetLabel = label, humanApprovalToken = token)
+            if (approved.decision != SafetyGuard.GateDecision.ALLOW) throw Stopped("Approval expired, so I didn't tap.")
+            // A list reuses its rows: after your Yes, this must still be the exact control I asked about.
             if (item.near.isNotEmpty() && readOnce().items.none { it.node == n && it.near == item.near }) throw Stopped("The screen changed while I asked, so I didn't tap.")
         }
-        return n.refresh() && push(n)
+        if (!ScreenReliability.stillValidForTap(n, boundsBefore, winBefore)) return false
+        return push(n)
     }
 
     private fun write(item: Item, text: String): String {
         val n = item.node
-        if (n.isPassword) throw Stopped("That's a password box. Please fill it in yourself.")
+        if (SafetyGuard.isSecureOrPasswordNode(n)) throw Stopped("That's a password, PIN, or OTP box. Please fill it in yourself.")
+        val check = SafetyGuard.evaluateAction(toolName = "type", typedText = text, targetIsPasswordField = false)
+        if (check.decision == SafetyGuard.GateDecision.HARD_DENY) throw Stopped(check.reason)
         if (!PilotRules.typable(text)) throw Stopped("That looks like a card number. Please type it yourself.")
         n.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
         return if (n.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, Bundle().apply { putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text) })) "ok" else "typing didn't work"
@@ -891,7 +982,7 @@ class PilotService : AccessibilityService() {
         val r = Rect()
         n.getBoundsInScreen(r)
         if (r.isEmpty) return false
-        return gesture(Path().apply { moveTo(r.exactCenterX(), r.exactCenterY()) }, 60)
+        return gesture(Path().apply { moveTo(r.exactCenterX(), r.exactCenterY()); lineTo(r.exactCenterX() + 0.5f, r.exactCenterY() + 0.5f) }, ScreenReliability.TAP_STROKE_MS)
     }
 
     /** A finger up the middle of [r] (content moves down, "scroll down"), or down it for [up]. */
@@ -904,6 +995,7 @@ class PilotService : AccessibilityService() {
     private fun gesture(path: Path, ms: Long): Boolean {
         val done = SynchronousQueue<Boolean>()
         myFinger = SystemClock.uptimeMillis()
+        SafetyGuard.markSelfGestureWindow(ms)
         val g = GestureDescription.Builder().addStroke(GestureDescription.StrokeDescription(path, 0, ms)).build()
         return dispatchGesture(g, object : GestureResultCallback() {
             override fun onCompleted(d: GestureDescription?) { done.offer(true, 1, TimeUnit.SECONDS) }

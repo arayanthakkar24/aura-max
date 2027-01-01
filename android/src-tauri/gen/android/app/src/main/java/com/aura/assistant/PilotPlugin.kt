@@ -46,10 +46,35 @@ class PilotPlugin(private val activity: Activity) : Plugin(activity) {
         put("state", if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) "old" else if (PilotService.on == null) "off" else "ready")
     })
 
-    /** Android's own Accessibility page: only the user can switch Pilot on there. */
+    /**
+     * Android's own Accessibility page with direct component highlight (D1).
+     * Auto-hides the floating orb first so overlay tapjacking protection doesn't block the switch.
+     */
     @Command
     fun allow(invoke: Invoke) {
-        activity.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+        FloatingOrbService.stop(activity)
+        val component = "${activity.packageName}/${PilotService::class.java.name}"
+        val intent = Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
+            putExtra(":settings:fragment_args_key", component)
+            putExtra(
+                ":settings:show_fragment_args",
+                android.os.Bundle().apply { putString(":settings:fragment_args_key", component) },
+            )
+        }
+        runCatching { activity.startActivity(intent) }
+            .onFailure { activity.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+        invoke.resolve()
+    }
+
+    /** Opens Aura's App Info page (for Android 13-16 ⋮ -> Allow restricted settings). */
+    @Command
+    fun openAppInfo(invoke: Invoke) {
+        FloatingOrbService.stop(activity)
+        val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${activity.packageName}")).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
+        }
+        activity.startActivity(intent)
         invoke.resolve()
     }
 

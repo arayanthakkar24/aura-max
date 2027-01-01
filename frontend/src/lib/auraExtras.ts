@@ -5,9 +5,8 @@ export type AuraExtrasStatus = {
   defaultAssistant: boolean;
   overlayAllowed: boolean;
   orbRunning: boolean;
-  notificationsConnected: boolean;
-  notificationCount: number;
   pilotReady: boolean;
+  mistakeRules?: number;
 };
 
 export async function getExtrasStatus(): Promise<AuraExtrasStatus | null> {
@@ -33,10 +32,17 @@ export const toggleShowNumbers = () =>
     ? invoke<{ on: boolean }>('plugin:auraextras|showNumbers').catch(() => null)
     : Promise.resolve(null);
 
-export const openNotificationSettings = () =>
-  onNativePhone() ? invoke('plugin:auraextras|openNotificationSettings').catch(() => undefined) : Promise.resolve();
-
-export const getNotificationSummary = () =>
+export const tapNumber = (number: number) =>
   onNativePhone()
-    ? invoke<{ summary: string }>('plugin:auraextras|notificationSummary').then((r) => r.summary, () => 'Unable to read notifications.')
+    ? invoke<{ said: string }>('plugin:auraextras|tapNumber', { number }).then((r) => r.said, () => 'Enable Aura Pilot in Accessibility first.')
     : Promise.resolve('Available in the Android app.');
+
+export const tapByName = (name: string) =>
+  onNativePhone()
+    ? invoke<{ said: string }>('plugin:auraextras|tapByName', { name }).then((r) => r.said, () => 'Enable Aura Pilot in Accessibility first.')
+    : Promise.resolve('Available in the Android app.');
+
+export const saveMistakeCorrection = (utterance: string) =>
+  onNativePhone()
+    ? invoke<{ saved: boolean; summary: string }>('plugin:auraextras|saveMistakeCorrection', { utterance }).catch(() => ({ saved: false, summary: '' }))
+    : Promise.resolve({ saved: false, summary: '' });
